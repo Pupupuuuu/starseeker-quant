@@ -1,0 +1,72 @@
+:root[data-theme="starseeker"] {
+  color-scheme: dark;
+  font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+
+  --font-family-sans: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --font-family-mono: "Cascadia Mono", "Microsoft YaHei UI", monospace;
+
+  --color-ink: #e8eaed;
+  --color-text-primary: #f2f3f5;
+  --color-text-secondary: #d6d9df;
+  --color-text-muted: #8b929d;
+  --color-text-subtle: #747b86;
+  --color-text-soft: #606873;
+  --color-page: #0b0d0f;
+  --color-panel: #121518;
+  --color-panel-border: #292d32;
+  --color-border: #292d32;
+  --color-border-subtle: #202429;
+  --color-border-strong: #343941;
+  --color-accent: #f28a24;
+  --color-accent-text: #ffad4c;
+  --color-accent-decor: #ed9a3a;
+  --color-accent-muted: #aa6827;
+  --color-accent-soft-background: #271a0f;
+  --color-accent-decor-background: #1f160d;
+
+  --color-sidebar: #0d0f11;
+  --color-sidebar-glow: rgb(242 138 36 / 8%);
+  --color-sidebar-text: #b9bec6;
+  --color-sidebar-strong: #f3f4f6;
+  --color-sidebar-muted: #6f7782;
+  --color-sidebar-nav: #a9afb8;
+  --color-sidebar-hover: #f2f3f5;
+  --color-sidebar-hover-background: #171a1e;
+  --color-sidebar-active: #ffae50;
+  --color-sidebar-active-background: #26180d;
+  --color-sidebar-divider: #25292e;
+  --color-brand-mark: #ff9b32;
+  --color-market-up: #f04b50;
+  --color-market-down: #45bf83;
+  --color-error: #ff8a7a;
+  --color-table-header: #171a1e;
+  --color-row-border: #202429;
+  --color-row-hover: #1b1712;
+  --color-scroll-thumb: #484e57;
+  --color-scroll-track: #0f1113;
+  --color-placeholder-border: #292e34;
+  --color-placeholder-title: #e2e4e8;
+  --color-placeholder-text: #8f969f;
+  --color-placeholder-tag-text: #efaa61;
+  --color-placeholder-tag-background: #291a0e;
+  --color-placeholder-symbol-border: #573617;
+  --color-placeholder-symbol-background: #1f160d;
+  --color-placeholder-symbol-bar: #e98a2d;
+  --color-note-text: #6f7782;
+  --color-note-line: #3a3f46;
+
+  --sidebar-width: 76px;
+  --sidebar-bottom-padding: 12px;
+  --sidebar-padding: 14px 5px var(--sidebar-bottom-padding);
+  --sidebar-divider-margin: 18px 3px 16px;
+  --active-indicator-offset: -5px;
+  --main-content-padding: 20px 18px;
+  --content-max-width: 1440px;
+  --nav-item-height: 31px;
+  --nav-item-padding: 0 3px;
+  --nav-item-gap: 0;
+  --nav-gap: 1px;
+  --panel-radius: 2px;
+  --control-radius: 2px;
+  --panel-shadow: none;
+}

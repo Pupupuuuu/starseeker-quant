@@ -1,0 +1,43 @@
+.global-market-bar {
+  position: relative;
+  z-index: 8;
+  display: flex;
+  min-width: 0;
+  min-height: 30px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 12px;
+  padding: 2px 12px;
+  color: var(--color-text-secondary);
+  background: var(--color-panel);
+  box-shadow: inset 0 1px var(--color-panel-border);
+}
+
+.global-market-bar .market-search {
+  width: auto;
+  flex: 0 0 clamp(128px, 17vw, 220px);
+  margin: 0 0 0 auto;
+}
+
+.global-market-bar .market-search-field {
+  min-height: 24px;
+  border-radius: 12px;
+}
+
+.global-market-bar .market-search-field input {
+  min-height: 22px;
+}
+
+.global-market-bar .market-search-popup {
+  inset-block-start: auto;
+  inset-block-end: calc(100% + 4px);
+  width: max(100%, min(260px, calc(100vw - 24px)));
+  max-height: min(328px, calc(100dvh - 48px));
+}
+
+@media (max-width: 640px) {
+  .global-market-bar {
+    gap: 8px;
+    padding-inline: 8px;
+  }
+}

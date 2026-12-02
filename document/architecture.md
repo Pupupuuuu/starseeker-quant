@@ -1,0 +1,73 @@
+# 工程架构
+
+觅星量化是本机单人使用的历史行情练习工具。React 前端通过本地 API 读取行情和保存练习操作，FastAPI 后端负责导入、查询、指标计算和模拟交易。桌面版复用同一套前后端。
+
+## 运行入口
+
+| 方式 | 从哪里启动 | 如何运行 |
+| --- | --- | --- |
+| Windows 源码版 | 仓库根目录的 `启动觅星量化.cmd` | `StarSeeker.ps1` 启动 FastAPI 和 Vite，使用本机浏览器打开 `http://127.0.0.1:5173/`。双击 `关闭觅星量化.cmd` 停止服务。 |
+| Windows x64 便携版 | 将 ZIP 完整解压到可写目录，双击 `StarSeeker Quant.exe` | Electron 打开桌面窗口，启动随包分发的 FastAPI 服务并转发界面与 API 请求。服务只监听本机回环地址。关闭窗口时应用会停止后台服务。 |
+
+解压与首次使用见[项目 README](../README.md#windows-便携版)。
+
+## 从源码在 Windows 启动
+
+安装 `uv` 和带 npm 的 Node.js，双击仓库根目录的 `启动觅星量化.cmd`。启动器按 `uv.lock` 和 `pnpm-lock.yaml` 准备依赖，在后台启动本地 API 和 Vite，并打开 `http://127.0.0.1:5173/`。首次需要下载依赖，启动器会在需要时用 npm 获取项目指定版本的 pnpm。双击 `关闭觅星量化.cmd` 停止服务。
+
+如需手动启动，先在 `backend/` 运行后端：
+
+```powershell
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+再用另一终端进入 `frontend/` 运行前端：
+
+```powershell
+pnpm install
+pnpm dev --host 127.0.0.1
+```
+
+前端的 pnpm 存储默认在项目根目录的 `.cache/pnpm-store/`。
+
+## 构建 Windows 便携版
+
+在装有 `uv` 和带 npm 的 Node.js 的 Windows x64 环境中，从仓库根目录运行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop\Build-Desktop.ps1 -Archive
+```
+
+版本号取自 `desktop/package.json`。默认将应用目录和 ZIP 输出到 `dist/<版本>/`。同版本重打包可用 `-OutputDirectory` 指定一个新的应用目录，ZIP 会输出到该目录的上一级。便携包包含运行所需的前后端和运行环境。
+
+## 代码分工
+
+| 目录 | 职责 |
+| --- | --- |
+| `frontend/` | React、TypeScript、Vite 与 ECharts。`src/app/` 管理入口、布局及 API 调用，`src/pages/` 和 `src/components/` 组织页面与交互。 |
+| `backend/` | Python 与 FastAPI。`app/api/` 提供 HTTP 接口，`app/services/` 实现业务，`app/core/` 管理配置与运行状态。 |
+| `desktop/` | Electron 桌面入口、便携版构建脚本与打包依赖。构建时将网页和由 PyInstaller 打包的后端一起放入 App。 |
+
+行情保存在 DuckDB。应用一次读取一套行情库。自选、个股复盘和匿名盲测分别使用独立的 SQLite 文件。训练场次保存所属行情库的标识，以便恢复时使用对应的行情。CSV 的目录配置与行情库的选择分别存储。
+
+## 数据保存位置
+
+源码版的全新默认行情库是项目下的 `data/market/market.duckdb`。如有旧版数据，应用可继续登记原库。CSV 目录设置和个人记录写入数据根目录。其优先顺序是 `STARSEEKER_MARKET_DATA_ROOT`、已存在的 `E:\StarSeeker Quant Data`、系统用户数据目录。库列表默认保存在 `%LOCALAPPDATA%\StarSeeker Quant\data\market\libraries.json`，显式设置数据根后随该目录保存。两类默认缓存位于项目的 `.cache/market/` 和 `.cache/detail/`，绘图等界面状态由浏览器保存。源码启动器的日志位于 `%LOCALAPPDATA%\StarSeeker Quant\logs\`。
+
+便携版以下路径均相对于 `StarSeeker Quant.exe` 所在目录。
+
+| 路径 | 内容 |
+| --- | --- |
+| `data/market/` | 行情库列表 `libraries.json`、CSV 目录设置 `import-settings.json`、默认路径下的行情库与 `demo/` 下的示例工作库。 |
+| `data/user/` | 自选、个股复盘及匿名盲测的 SQLite 文件。训练笔记随盲测记录保存。 |
+| `cache/market/`、`cache/detail/` | 行情列表快照和个股详情缓存。 |
+| `profile/` | 界面设置、绘图和桌面浏览器状态。 |
+| `logs/`、`run/`、`temp/` | 日志、后台服务的运行信息和临时文件。 |
+
+打包时，桌面构建脚本通过应用的 CSV 导入流程生成示例库，将库和标的名称放进 `resources/app/examples/market-data/`。全新启动时，本地服务在 `data/market/demo/` 建立工作副本并选中示例库。后续启动沿用已有的行情库登记。删除示例库后，重启会保留删除结果。
+
+迁移便携版时先退出 App，再移动整个应用目录。目录内的行情库以相对路径登记，搬家后仍使用同一库标识。应用目录之外的行情库及已保存的 CSV 来源使用原绝对路径。CSV 来源随目录移动后，在数据配置中重新选择来源。要继续使用与外部库关联的场次，保留该库原路径。
+
+缓存可由行情重新生成。「账户 → 数据配置 → 缓存配置」可以查看、打开目录或清理所选缓存，行情库、自选、训练记录和绘图会保留。
+
+参阅[当前功能](features.md)和[行情数据与导入](market-data.md)。

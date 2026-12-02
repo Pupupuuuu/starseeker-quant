@@ -1,0 +1,169 @@
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+from heapq import merge
+from itertools import groupby
+from typing import Any
+
+from app.services.intraday_service import IntradayDataUnavailableError, IntradayService, IntradaySourceChangedError
+from app.services.replay_timeline import (
+    MINUTE_PERIODS, MinutePeriod, ReplayEvent, ReplayPeriod, chart_minute_bar, day_events,
+    first_minute_bar, has_minute_session, project_day,
+)
+
+
+@dataclass
+class ReplayMarketDay:
+    row: dict[str, Any]
+    minutes: list[dict[str, Any]]
+    events: list[ReplayEvent]
+    interval: MinutePeriod = "1min"
+    source_version: str | None = None
+    source_changed: bool = False
+
+    @property
+    def periods(self) -> tuple[ReplayPeriod, ...]:
+        return self.events[0].periods if self.events else ("daily",)
+
+    def projection(self, period: ReplayPeriod, through: ReplayEvent) -> dict[str, Any]:
+        rows, forming, opening = project_day(period, self.row, self.minutes, through, interval=self.interval)
+        if period == "daily" and rows:
+            # 收盘归档用入库日线量额和指标，盘中量额来自分钟记录。
+            rows = [self.row]
+        return {"rows": rows, "forming": forming, "opening": opening}
+
+
+class ReplayMarket:
+    def __init__(self) -> None:
+        self._minutes = IntradayService()
+
+    def version(self, symbol: str, period: str, versions: dict[str, str]) -> str | None:
+        return self._minutes.source_version(symbol, period, versions.get(period))
+
+    def day(self, symbol: str, row: dict[str, Any], versions: dict[str, str]) -> ReplayMarketDay:
+        trade_date = row["date"]
+        source_changed = False
+        # 当日用最细的完整周期驱动时钟，较粗周期从同一组已揭晓报价合成。
+        for period in MINUTE_PERIODS:
+            if (version := versions.get(period)) is None:
+                continue
+            try:
+                candidates = self._minutes.session_bars(symbol, period, trade_date, version)
+            except IntradaySourceChangedError:
+                candidates = []
+                source_changed = True
+            except IntradayDataUnavailableError:
+                if self.version(symbol, period, {}) is not None:
+                    raise
+                source_changed = True
+                continue
+            if not candidates:
+                # 旧源可继续用于它覆盖的交易日，补入的新交易日从现行源读取。
+                latest = self.version(symbol, period, {})
+                if latest is None or latest == version:
+                    continue
+                source_changed = True
+                version = latest
+                candidates = self._minutes.session_bars(symbol, period, trade_date, version)
+            if has_minute_session(candidates, interval=period, day=trade_date) and (
+                abs(candidates[0]["open"] - row["open"]) < 0.000001
+                and abs(candidates[-1]["close"] - row["close"]) < 0.000001
+            ):
+                return ReplayMarketDay(
+                    row, candidates, day_events(row, candidates, interval=period), period, version, source_changed,
+                )
+        return ReplayMarketDay(row, [], day_events(row, []), source_changed=source_changed)
+
+    def history(
+        self, symbol: str, period: MinutePeriod, before: str, limit: int, versions: dict[str, str],
+    ) -> tuple[list[dict[str, Any]], bool]:
+        version = self.version(symbol, period, versions) if period in versions else None
+        if version is None:
+            return self._aggregate_history(symbol, period, before, limit, versions)
+        extra = 0 if limit == 1000 else 1
+        size = min(1000, max(30, limit + (6 if period == "1min" else extra)))
+        result = self._minutes.bars(symbol, period, size, before=before, source_version=version)
+        records = result["rows"]
+        more = result["has_more"]
+        if period == "1min":
+            # 把开盘快照并入首分钟，前翻后和盘中已经揭晓的 K 线一致。
+            if more and (len(records) * 240 // 241 <= limit or records[0]["timestamp"][11:16] == "09:31"):
+                prefix = self._minutes.bars(symbol, period, 30, before=records[0]["timestamp"], source_version=version)
+                records = prefix["rows"] + records
+                more = prefix["has_more"]
+            rows = []
+            opening = None
+            for row in records:
+                timestamp = row["timestamp"]
+                if timestamp[11:16] == "09:30":
+                    opening = row
+                    continue
+                rows.append(first_minute_bar(opening, row)
+                            if opening and opening["session_date"] == row["session_date"] and timestamp[11:16] == "09:31"
+                            else chart_minute_bar(row))
+                opening = None
+        else:
+            rows = [chart_minute_bar(row) for row in records]
+        return rows[-limit:], len(rows) > limit or more
+
+    def closed_indicators(
+        self, symbol: str, period: MinutePeriod, rows: list[dict[str, Any]], versions: dict[str, str],
+    ) -> list[dict[str, Any]]:
+        if not rows or period not in versions:
+            return rows
+        end = rows[-1]["date"]
+        history, _ = self.history(symbol, period, end + ".000001", len(rows), versions)
+        original = {row["date"]: row for row in history}
+        # 只在揭晓后的收盘数据与入库 K 线吻合时复用指标。
+        return [
+            original[row["date"]] if row["date"] in original and all(
+                abs(original[row["date"]][key] - row[key]) < 0.000001
+                for key in ("open", "high", "low", "close", "volume_shares", "amount_cny")
+            ) else row for row in rows
+        ]
+
+    def _aggregate_history(
+        self, symbol: str, period: MinutePeriod, before: str, limit: int, versions: dict[str, str],
+    ) -> tuple[list[dict[str, Any]], bool]:
+        sources = [self._past_minute_sessions(symbol, interval, before, versions)
+                   for interval in MINUTE_PERIODS[:MINUTE_PERIODS.index(period)] if interval in versions]
+        newest_first: list[dict[str, Any]] = []
+        sessions = merge(*sources, key=lambda session: session[0], reverse=True)
+        for day, candidates in groupby(sessions, key=lambda session: session[0]):
+            # 与盘中相同，每天选择该日完整的最细周期。
+            for _, interval, bars in candidates:
+                if not has_minute_session(bars, interval=interval, day=day):
+                    continue
+                closing = ReplayEvent(f"{day}T15:00:00", "close", float(bars[-1]["close"]), ())
+                projected, _, _ = project_day(period, {"date": day}, bars, closing, interval=interval)
+                newest_first.extend(row for row in reversed(projected) if row["date"] < before)
+                break
+            if len(newest_first) > limit:
+                break
+        return list(reversed(newest_first[:limit])), len(newest_first) > limit
+
+    def _past_minute_sessions(
+        self, symbol: str, interval: MinutePeriod, before: str, versions: dict[str, str],
+    ) -> Iterator[tuple[str, MinutePeriod, list[dict[str, Any]]]]:
+        version = self.version(symbol, interval, versions)
+        if version is None:
+            return
+        cursor = f"{before[:10]}T23:59:59" if "T" in before else before
+        while True:
+            result = self._minutes.bars(symbol, interval, 1000, before=cursor, source_version=version)
+            sessions = [(day, list(bars)) for day, bars in groupby(result["rows"], key=lambda bar: bar["session_date"])]
+            if not sessions:
+                return
+            # 下一页从页首交易日的末尾重新读，避免聚合被分页截断的行情。
+            complete = sessions[1:] if result["has_more"] else sessions
+            for day, bars in reversed(complete):
+                yield day, interval, bars
+            if not result["has_more"]:
+                return
+            oldest_day = sessions[0][0]
+            next_cursor = f"{oldest_day}T23:59:59"
+            cursor = next_cursor if next_cursor < cursor else oldest_day
+
+
+replay_market = ReplayMarket()

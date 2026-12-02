@@ -1,0 +1,65 @@
+.detail-drawing-ruler {
+  position: absolute;
+  z-index: 3;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.detail-drawing-ruler svg {
+  display: block;
+  color: var(--color-accent-text);
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.detail-ruler-start {
+  fill: var(--color-panel);
+}
+
+.detail-ruler-end {
+  fill: currentColor;
+}
+
+.detail-ruler-summary {
+  position: absolute;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 1px solid var(--color-accent-muted);
+  border-radius: var(--control-radius);
+  background: var(--color-panel);
+  color: var(--color-text-primary);
+  box-shadow: 0 3px 10px rgb(0 0 0 / 36%);
+  font-size: 12px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.detail-ruler-distance {
+  font-weight: 600;
+}
+
+.detail-ruler-summary dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 6px;
+  margin: 3px 0 0;
+}
+
+.detail-ruler-summary dt {
+  color: var(--color-text-muted);
+}
+
+.detail-ruler-summary dd {
+  margin: 0;
+  text-align: right;
+  font-family: var(--font-family-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.detail-ruler-summary[data-ruler-direction="up"] dd {
+  color: var(--color-market-up);
+}
+
+.detail-ruler-summary[data-ruler-direction="down"] dd {
+  color: var(--color-market-down);
+}

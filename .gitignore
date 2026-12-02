@@ -1,0 +1,21 @@
+# 本地数据、缓存、依赖和构建产物
+/data/
+/dist/
+.cache/
+.venv/
+__pycache__/
+*.py[cod]
+node_modules/
+/frontend/dist/
+
+# 临时需求、记录、截图及实验文件放到 .local/
+/AGENTS.md
+/.local/
+/tmp/
+/temp/
+*.tmp
+*.swp
+*~
+*.log
+Thumbs.db
+.DS_Store

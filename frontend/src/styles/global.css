@@ -1,0 +1,86 @@
+:root {
+  font-family: var(--font-family-sans);
+  color: var(--color-ink);
+  background: var(--color-page);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-optical-sizing: auto;
+  font-weight: 400;
+  scrollbar-color: var(--color-scroll-thumb) var(--color-scroll-track);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+* {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+}
+
+body {
+  min-width: 720px;
+  margin: 0;
+  overflow: hidden;
+}
+
+button {
+  font: inherit;
+}
+
+button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.panel-resize-handle {
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.panel-resize-handle::after {
+  position: absolute;
+  inset: 0;
+  width: 1px;
+  margin: auto;
+  content: "";
+  pointer-events: none;
+}
+
+.panel-resize-handle[aria-orientation="horizontal"] {
+  cursor: row-resize;
+}
+
+.panel-resize-handle[aria-orientation="horizontal"]::after {
+  width: auto;
+  height: 1px;
+}
+
+.panel-resize-handle[aria-disabled="true"] {
+  cursor: default;
+}
+
+.panel-resize-handle:not([aria-disabled="true"]):is(:hover, :active, :focus-visible)::after {
+  background: var(--color-accent);
+}
+
+.market-counts {
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.market-counts > span + span {
+  margin-inline-start: 5px;
+  padding-inline-start: 5px;
+  border-inline-start: 1px solid var(--color-border-strong);
+}
+
+#root {
+  min-height: 100vh;
+}

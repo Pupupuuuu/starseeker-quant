@@ -1,0 +1,168 @@
+.replay-analysis,
+.replay-analysis-overview,
+.replay-analysis-chart,
+.replay-analysis-rounds {
+  display: grid;
+  min-width: 0;
+}
+
+.replay-analysis,
+.replay-analysis-overview { gap: 18px; }
+
+.replay-analysis-overview--compact { gap: 8px; }
+.replay-analysis-rounds { gap: 7px; }
+
+.replay-analysis-metrics {
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-auto-rows: 1fr;
+}
+
+.replay-analysis-metrics > div { padding: 9px 10px; }
+
+.replay-analysis-overview--compact .replay-analysis-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.replay-analysis-overview--compact .replay-analysis-metrics > div { padding: 6px 7px; }
+
+.replay-analysis-win-rate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.replay-analysis-win-rate .market-counts {
+  display: grid;
+  flex: 1 0 auto;
+  grid-template-columns: repeat(3, minmax(min-content, 1fr));
+  font-size: 0.85em;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.replay-analysis-win-rate .market-counts > span + span {
+  margin-inline-start: 0;
+  padding-inline-start: 0;
+}
+
+.replay-analysis-chart {
+  gap: 7px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--control-radius);
+  background: var(--color-page);
+}
+
+.replay-analysis-heading,
+.replay-analysis-legend,
+.replay-analysis-trades-heading,
+.replay-analysis-round-extremes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 16px;
+}
+
+.replay-analysis-heading,
+.replay-analysis-trades-heading { justify-content: space-between; align-items: center; }
+
+.replay-analysis-legend { gap: 4px 7px; font-size: 12px; }
+.replay-analysis-legend > span { padding-inline-start: 4px; }
+:is(.replay-dialog, .replay-panel) button.replay-analysis-legend-button {
+  min-height: 24px;
+  padding: 2px 5px;
+  border-color: transparent;
+  background: transparent;
+}
+:is(.replay-dialog, .replay-panel) .replay-analysis-legend-button:is(:hover, :focus-visible) {
+  border-color: var(--color-accent-muted);
+  background: var(--color-panel);
+}
+.replay-analysis-legend-button[aria-pressed="false"] { opacity: 0.5; }
+.replay-analysis-plot { width: 100%; height: clamp(200px, 35vh, 320px); }
+.replay-analysis-plot:focus-visible { outline: 1px solid var(--color-accent-muted); outline-offset: -1px; }
+
+.replay-analysis-overview--compact .replay-analysis-chart {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  padding: 8px 4px;
+}
+
+.replay-analysis-overview--compact .replay-analysis-heading,
+.replay-analysis-overview--compact .replay-analysis-chart > p { padding-inline: 4px; }
+.replay-analysis-overview--compact .replay-analysis-heading { gap: 4px; }
+.replay-analysis-overview--compact .replay-analysis-legend { gap: 2px 3px; font-size: 11px; }
+.replay-analysis-overview--compact button.replay-analysis-legend-button { min-height: 22px; padding-inline: 3px; }
+.replay-analysis-overview--compact .replay-analysis-plot {
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: 140px;
+  aspect-ratio: 3 / 1;
+}
+
+.replay-panel--active:has(.replay-trade-drawer[data-resized]:not([hidden])) .replay-panel-content {
+  display: flex;
+  flex-direction: column;
+
+  > * { flex: none; }
+
+  > .replay-analysis-overview--compact,
+  .replay-analysis-chart {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
+  }
+
+  .replay-analysis-plot { flex: 1 0 auto; }
+}
+
+.replay-analysis-chart-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.replay-analysis-tooltip {
+  min-width: 155px;
+  font-variant-numeric: tabular-nums;
+}
+
+.replay-analysis-tooltip dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 16px;
+  margin: 5px 0 0;
+}
+
+.replay-analysis-tooltip dt { color: var(--color-text-muted); }
+.replay-analysis-tooltip dd { margin: 0; text-align: right; }
+.replay-analysis-tooltip-hint { margin-top: 5px; color: var(--color-accent-text); }
+
+.replay-analysis-trades-popover {
+  width: min(700px, calc(100vw - 32px));
+  max-height: min(45dvh, 300px);
+  padding: 10px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--control-radius);
+  background: var(--color-panel);
+  color: var(--color-text-secondary);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 40%);
+}
+
+.replay-analysis-trades-heading {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.replay-analysis-trades-popover .replay-orders { max-height: none; overflow: visible; }
+
+.replay-analysis-round-extremes {
+  padding: 8px 0;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.replay-analysis-rounds .replay-orders .replay-orders { max-height: 220px; }

@@ -1,0 +1,162 @@
+.detail-chart-panel .detail-period-tab:not(:disabled) {
+  cursor: pointer;
+}
+
+.detail-chart-panel .detail-period-tab:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+.detail-multi-day-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.detail-drawing-style-popover.is-line-picker:has(.detail-multi-day-options) {
+  width: 64px;
+}
+
+.detail-multi-day-options {
+  display: grid;
+  gap: 2px;
+}
+
+.detail-chart-panel.is-time-sharing {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.detail-time-sharing-chart {
+  --detail-chart-right: var(--time-sharing-right);
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr) 21px;
+}
+
+.detail-time-sharing-readout {
+  display: flex;
+  min-width: 0;
+  min-height: 20px;
+  align-items: center;
+  gap: 5px 12px;
+  padding-inline: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
+  font-family: var(--font-family-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.detail-time-sharing-surface {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  cursor: default;
+}
+
+.detail-time-sharing-surface[data-crosshair-enabled="true"] {
+  cursor: crosshair;
+}
+
+.detail-time-sharing-canvas,
+.detail-time-sharing-plot {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.detail-time-sharing-plot {
+  inset-inline: var(--time-sharing-left) var(--time-sharing-right);
+  overflow: hidden;
+}
+
+.detail-time-sharing-plot i {
+  position: absolute;
+}
+
+.detail-time-sharing-divider {
+  inset-block: 0 4px;
+}
+
+.detail-time-sharing-divider {
+  border-left: 1px solid var(--color-panel-border);
+}
+
+.detail-time-sharing-divider.is-intraday {
+  border-color: color-mix(in srgb, var(--color-panel-border) 70%, transparent);
+}
+
+.detail-time-sharing-crosshair-lines {
+  position: absolute;
+  inset: 0 var(--time-sharing-right) 4px var(--time-sharing-left);
+}
+
+.detail-time-sharing-crosshair-lines .detail-chart-crosshair-vertical {
+  inset-block: 0;
+}
+
+.detail-time-sharing-crosshair-lines .detail-chart-crosshair-horizontal {
+  inset-inline: 0;
+}
+
+.detail-time-sharing-baseline {
+  inset-inline: 0;
+  border-top: 2px solid color-mix(in srgb, var(--color-text-muted) 25%, var(--color-panel-border));
+  transform: translateY(-1px);
+}
+
+.detail-time-sharing-surface .detail-current-price-line {
+  left: var(--time-sharing-left);
+}
+
+.detail-time-sharing-current-label {
+  z-index: 2;
+  color: var(--detail-current-price);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.detail-time-sharing-timeline {
+  position: relative;
+  margin-inline: var(--time-sharing-left) var(--time-sharing-right);
+  padding-top: 3px;
+  container-type: inline-size;
+  color: var(--color-text-muted);
+  font: 10px var(--font-family-mono);
+}
+
+.detail-time-sharing-timeline span {
+  position: absolute;
+  translate: -50% 0;
+  white-space: nowrap;
+}
+
+.detail-time-sharing-timeline .is-first {
+  left: 0;
+  translate: none;
+}
+
+.detail-time-sharing-timeline .is-last {
+  right: 0;
+  translate: none;
+}
+
+.detail-time-sharing-hover-date {
+  --hover-date-half-width: calc(8ch + 4px);
+  top: 1px;
+  left: clamp(var(--hover-date-half-width), var(--time-sharing-hover-x), calc(100% - var(--hover-date-half-width)));
+  z-index: 2;
+  pointer-events: none;
+}
+
+@container (max-width: 340px) {
+  .detail-time-sharing-timeline .is-hour,
+  .detail-time-sharing-timeline.is-dense span:nth-of-type(even):not(:last-of-type),
+  .detail-time-sharing-timeline.is-dense span:nth-last-of-type(2):not(:first-of-type) {
+    visibility: hidden;
+  }
+}

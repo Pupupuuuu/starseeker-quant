@@ -1,0 +1,154 @@
+.replay-trade-mode {
+  white-space: nowrap;
+}
+
+.replay-trade-mode-options {
+  display: grid;
+  gap: 2px;
+}
+
+.replay-trade-mode-options .detail-tool-button {
+  justify-content: flex-start;
+  min-height: 24px;
+  padding-inline: 6px;
+  text-align: start;
+}
+
+.replay-trade-mode-options .detail-tool-button[aria-pressed="true"] {
+  border-color: var(--color-accent-muted);
+  background: var(--color-accent-soft-background);
+  color: var(--color-accent-text);
+}
+
+.replay-trade-profit-panel {
+  position: absolute;
+  z-index: 4;
+  inset-inline-end: 12px;
+  inset-block-end: 30px;
+  box-sizing: border-box;
+  width: min(292px, calc(100% - 24px));
+  max-height: min(236px, calc(48% - 28px));
+  padding: 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--control-radius);
+  background: var(--color-panel);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 30%);
+  color: var(--color-text-primary);
+  font: 12px/1.4 var(--font-family-sans);
+}
+
+.replay-trade-profit-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.replay-trade-profit-actions,
+.replay-trade-profit-sides {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+.replay-trade-profit-sides {
+  margin-block-start: 4px;
+}
+
+:is(.replay-trade-profit-actions, .replay-trade-profit-sides) [aria-pressed="true"] {
+  border-color: var(--color-accent-muted);
+  background: var(--color-accent-soft-background);
+  color: var(--color-accent-text);
+}
+
+.replay-trade-profit-header :is(h2, span),
+.replay-trade-profit-summary :is(h3, dl, dt, dd) {
+  margin: 0;
+}
+
+.replay-trade-profit-header h2,
+.replay-trade-profit-summary h3 {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.replay-trade-profit-header span,
+.replay-trade-profit-condition,
+.replay-trade-profit-prices,
+.replay-trade-profit-empty,
+.replay-trade-profit-summary dt {
+  color: var(--color-text-muted);
+  font-size: 11px;
+}
+
+.replay-trade-profit-empty {
+  margin-block: 6px;
+}
+
+.replay-trade-profit-condition {
+  margin: 4px 0 0;
+}
+
+.replay-trade-profit-rows {
+  display: grid;
+  gap: 2px;
+  margin: 6px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.replay-trade-profit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  padding: 4px 5px;
+  border: 1px solid transparent;
+  border-radius: var(--control-radius);
+  background: var(--color-page);
+  color: var(--color-text-primary);
+  font: inherit;
+  text-align: start;
+}
+
+button.replay-trade-profit-row {
+  width: 100%;
+  cursor: pointer;
+}
+
+.replay-trade-profit-row[aria-pressed="true"] {
+  border-color: var(--color-accent-muted);
+}
+
+.replay-trade-profit-row:focus-visible,
+:is(.replay-trade-profit-header, .replay-trade-profit-sides) button:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
+
+.replay-trade-profit-rows :is(.replay-trade-profit-dates, .replay-trade-profit-prices) {
+  display: block;
+}
+
+.replay-trade-profit-panel :is(time, dd, strong) {
+  font-variant-numeric: tabular-nums;
+}
+
+.replay-trade-profit-panel [data-tone="gain"] { color: var(--color-market-up); }
+.replay-trade-profit-panel [data-tone="loss"] { color: var(--color-market-down); }
+.replay-trade-profit-panel [data-tone="flat"] { color: var(--color-text-muted); }
+
+.replay-trade-profit-summary {
+  display: grid;
+  gap: 2px;
+  padding-top: 5px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.replay-trade-profit-summary dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px 8px;
+}

@@ -1,0 +1,252 @@
+.drawing-edit-dialog {
+  width: min(440px, calc(100vw - 32px));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  overflow: visible;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--panel-radius);
+  color: var(--color-text-primary);
+  background: var(--color-panel);
+  box-shadow: 0 14px 36px rgb(0 0 0 / 45%);
+  font-size: 12px;
+}
+
+.drawing-edit-dialog::backdrop {
+  background: rgb(0 0 0 / 52%);
+}
+
+.drawing-edit-dialog form {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  max-height: calc(100dvh - 32px);
+}
+
+.drawing-edit-header,
+.drawing-edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+}
+
+.drawing-edit-header {
+  justify-content: space-between;
+}
+
+.drawing-edit-header h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.drawing-edit-close {
+  font-size: 16px;
+  min-width: 24px;
+  min-height: 24px;
+}
+
+.drawing-edit-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.drawing-edit-tabs button {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--color-text-muted);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.drawing-edit-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--color-accent);
+  color: var(--color-accent-text);
+}
+
+.drawing-edit-content {
+  min-height: min(148px, 25dvh);
+  padding: 14px;
+  overflow: auto;
+}
+
+.drawing-edit-content fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.drawing-edit-content .detail-drawing-picker-button {
+  min-height: 26px;
+  font-size: 12px;
+}
+
+.drawing-edit-auxiliary,
+.drawing-edit-auxiliary-group {
+  display: grid;
+  gap: 8px;
+}
+
+.drawing-edit-auxiliary-group + .drawing-edit-auxiliary-group {
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+}
+
+.drawing-edit-auxiliary-group h3 {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.drawing-edit-auxiliary-row {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.drawing-edit-auxiliary-row.is-child .drawing-edit-auxiliary-toggle {
+  padding-inline-start: 12px;
+}
+
+.drawing-edit-auxiliary-row.is-unavailable .drawing-edit-auxiliary-toggle {
+  color: var(--color-text-subtle);
+  cursor: default;
+}
+
+.drawing-edit-auxiliary-row.is-unavailable .detail-drawing-sample {
+  opacity: 0.45;
+}
+
+.drawing-edit-auxiliary-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  cursor: pointer;
+}
+
+.drawing-edit-auxiliary-toggle input {
+  margin: 0;
+  accent-color: var(--color-accent);
+}
+
+@media (max-width: 420px) {
+  .drawing-edit-auxiliary-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .drawing-edit-auxiliary-row.is-child .detail-drawing-group {
+    padding-inline-start: 12px;
+  }
+}
+
+.drawing-edit-points {
+  width: 100%;
+  border-spacing: 0 6px;
+}
+
+.drawing-edit-points th,
+.drawing-edit-points td {
+  padding: 0 8px 0 0;
+  text-align: left;
+  vertical-align: top;
+}
+
+.drawing-edit-points tr > :last-child {
+  padding-right: 0;
+}
+
+.drawing-edit-points th {
+  color: var(--color-text-muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.drawing-edit-points th[scope="row"] {
+  padding-top: 6px;
+}
+
+.drawing-edit-points input {
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  padding: 3px 6px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--control-radius);
+  color: var(--color-text-primary);
+  background: var(--color-page);
+  font: inherit;
+  color-scheme: dark;
+}
+
+.drawing-edit-points td span {
+  color: var(--color-text-soft);
+}
+
+.drawing-edit-quick-prices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.drawing-edit-quick-prices .detail-tool-button {
+  min-width: 26px;
+  min-height: 22px;
+}
+
+.drawing-edit-ray-direction {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  color: var(--color-text-muted);
+}
+
+.drawing-edit-pick-date {
+  margin-top: 4px;
+}
+
+.drawing-edit-quote-feedback {
+  margin: 4px 0 0;
+  color: var(--color-text-muted);
+  font-size: 11px;
+}
+
+.drawing-edit-quote-feedback.is-error {
+  color: var(--color-error);
+}
+
+.drawing-edit-quote-date {
+  display: block;
+  margin-top: 6px;
+}
+
+.drawing-edit-dialog :is(input, button):focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.drawing-edit-error {
+  margin: 10px 0 0;
+  color: var(--color-error);
+}
+
+.drawing-edit-actions {
+  justify-content: flex-end;
+  border-top: 1px solid var(--color-border);
+}
+
+.drawing-edit-actions .detail-tool-button {
+  min-height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+}

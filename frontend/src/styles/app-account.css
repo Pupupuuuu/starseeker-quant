@@ -1,0 +1,180 @@
+.app-account {
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: center;
+  margin-block-start: auto;
+  padding-block-start: 8px;
+}
+
+.app-account-trigger {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--color-accent-muted);
+  border-radius: 50%;
+  color: var(--color-accent-text);
+  background: var(--color-accent-soft-background);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.app-account-trigger:is(:hover, [aria-expanded="true"]) {
+  border-color: var(--color-accent);
+  background: var(--color-accent-decor-background);
+}
+
+.app-account-menu {
+  position: absolute;
+  z-index: 20;
+  inset-inline-start: calc(100% + 6px);
+  inset-block-end: var(--sidebar-bottom-padding);
+  display: grid;
+  width: min(164px, calc(100vw - var(--sidebar-width) - 12px));
+  max-height: calc(100% - var(--sidebar-bottom-padding) - 6px);
+  gap: 2px;
+  padding: 4px;
+  overflow: auto;
+  border: 1px solid var(--color-border-strong);
+  border-radius: calc(var(--control-radius) + 2px);
+  background: var(--color-panel);
+  box-shadow: 0 8px 20px rgb(0 0 0 / 40%);
+}
+
+.app-account-menu button {
+  min-height: 31px;
+  padding-inline: 10px;
+  border: 1px solid transparent;
+  border-radius: var(--control-radius);
+  color: var(--color-text-primary);
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  text-align: start;
+  cursor: pointer;
+}
+
+.app-account-menu button:is(:hover, :focus-visible) {
+  border-color: var(--color-accent-muted);
+  color: var(--color-accent-text);
+  background: var(--color-accent-soft-background);
+}
+
+.app-account-dialog {
+  width: min(390px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--color-border-strong);
+  border-radius: calc(var(--control-radius) + 2px);
+  color: var(--color-text-primary);
+  background: var(--color-panel);
+}
+
+.app-account-dialog::backdrop { background: rgb(0 0 0 / 35%); }
+
+.app-account-dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--color-panel-border);
+}
+
+.app-account-dialog h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.app-account-dialog-body {
+  display: grid;
+  justify-items: start;
+  gap: 14px;
+  padding: 14px;
+  font-size: 13px;
+}
+
+.app-account-dialog-body dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  margin: 0;
+}
+
+.app-account-dialog-body dt,
+.app-account-empty { color: var(--color-text-muted); }
+.app-account-dialog-body :is(dd, p) { margin: 0; }
+
+.app-account-dialog-wide {
+  width: min(860px, calc(100vw - 24px));
+  height: min(570px, calc(100dvh - 24px));
+  overflow: hidden;
+}
+
+.app-account-dialog-wide[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.app-account-config {
+  display: grid;
+  min-height: 0;
+  grid-template-columns: clamp(88px, 22%, 168px) minmax(0, 1fr);
+  font-size: 13px;
+}
+
+.app-account-config nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 8px;
+  overflow: auto;
+  border-inline-end: 1px solid var(--color-panel-border);
+  background: var(--color-page);
+}
+
+.app-account-config nav button {
+  min-height: 34px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--control-radius);
+  color: var(--color-text-secondary);
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.app-account-config nav button:hover { color: var(--color-text-primary); background: var(--color-panel); }
+
+.app-account-config nav button[aria-pressed="true"] {
+  border-color: var(--color-accent-muted);
+  color: var(--color-accent-text);
+  background: var(--color-accent-soft-background);
+}
+
+.app-account-config-content {
+  padding: 18px clamp(12px, 3vw, 24px);
+  overflow: auto;
+}
+
+.app-account-config-content h3 {
+  margin: 0 0 14px;
+  font-size: 15px;
+}
+
+.app-account-config-content .market-cache-content dl {
+  margin: 14px 0;
+  padding: 12px;
+  border: 1px solid var(--color-panel-border);
+  border-radius: var(--control-radius);
+  background: var(--color-page);
+}
+
+.app-account-config-content .market-cache-content > p { color: var(--color-text-secondary); }
+.app-account-config-content .market-cache-content > .market-cache-message { color: var(--color-accent-text); }
+.app-account-config-content .market-cache-content > .market-cache-error { color: var(--color-error); }

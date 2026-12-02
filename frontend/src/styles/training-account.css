@@ -1,0 +1,533 @@
+.training-account {
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.training-account-content {
+  padding-bottom: 12px;
+  container-type: inline-size;
+}
+
+.training-account :is(h2, p, dl, dd, ul) { margin: 0; }
+.training-account h2 { color: var(--color-text-primary); font-size: 14px; font-weight: 600; }
+.training-account :is(small, .training-account-secondary) { color: var(--color-text-muted); font-size: 12px; }
+.training-account h2 small { margin-inline-start: 8px; font-weight: 400; }
+.training-account .is-up { color: var(--color-market-up); }
+.training-account .is-down { color: var(--color-market-down); }
+
+.training-account :is(button, input, select) {
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--control-radius);
+  color: var(--color-text-secondary);
+  background: var(--color-page);
+  font: inherit;
+}
+
+.training-account button { cursor: pointer; white-space: nowrap; }
+
+.training-account :is(button:hover, button[aria-pressed="true"], .training-account-primary) {
+  border-color: var(--color-accent-muted);
+  color: var(--color-accent-text);
+  background: var(--color-accent-soft-background);
+}
+
+.training-account .training-account-primary { padding-inline: 14px; font-weight: 600; }
+.training-account .training-account-primary:hover { border-color: var(--color-accent); }
+
+.training-account :is(input, select, [role="tabpanel"]):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.training-account-toolbar,
+.training-account-card-heading,
+.training-account-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.training-account-toolbar-actions,
+.training-account-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.training-account-toolbar-actions {
+  margin-inline-start: auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.training-account .training-account-delete:not(:hover) { color: var(--color-text-muted); }
+.training-account .training-account-delete:hover,
+.replay-dialog.training-session-delete .training-session-delete-confirm {
+  color: var(--color-error);
+  border-color: var(--color-error);
+}
+
+.training-session-delete-summary {
+  display: grid;
+  gap: 4px;
+}
+
+.training-account-toolbar {
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.training-account-tabs {
+  display: flex;
+  gap: 4px;
+}
+
+.training-account .training-account-tabs button {
+  min-height: 38px;
+  padding: 0 13px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--color-text-muted);
+  background: transparent;
+}
+
+.training-account .training-account-tabs button:hover { color: var(--color-text-primary); }
+
+.training-account .training-account-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--color-accent);
+  color: var(--color-accent-text);
+}
+
+.training-account-period {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text-muted);
+}
+
+.training-account-tab-panel:not([hidden]),
+.training-account-breakdown {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+}
+
+.training-account-breakdown {
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.15fr) minmax(0, 1fr);
+}
+
+.training-account-card,
+.training-account-message,
+.training-account-metrics {
+  min-width: 0;
+  border: 1px solid var(--color-panel-border);
+  border-radius: var(--panel-radius);
+  background: var(--color-panel);
+}
+
+.training-account-message {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 20px 14px;
+  color: var(--color-text-muted);
+}
+
+.training-account-message strong { color: var(--color-text-primary); }
+.training-account-message[role="alert"] { color: var(--color-error); }
+
+.training-account-metrics {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--color-border);
+}
+
+.training-account-metrics > div {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: 11px 12px;
+  background: var(--color-panel);
+}
+
+.training-account-metrics dt { color: var(--color-text-muted); font-size: 12px; }
+.training-account-metrics dd:first-of-type { color: var(--color-text-primary); font-size: 18px; font-weight: 650; }
+.training-account-metrics dd.is-up { color: var(--color-market-up); }
+.training-account-metrics dd.is-down { color: var(--color-market-down); }
+
+.training-account-card-heading {
+  min-height: 41px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.training-account-win-rates,
+.training-account-return-chart,
+.training-account-holdings {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+}
+
+.training-account [data-return="gain"] { --training-result-color: var(--color-market-up); }
+.training-account [data-return="flat"] { --training-result-color: var(--color-text-muted); }
+.training-account [data-return="loss"] { --training-result-color: var(--color-market-down); }
+
+.training-account-win-row {
+  display: grid;
+  gap: 3px;
+}
+
+.training-account-win-heading,
+.training-account-win-heading > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 8px;
+  flex-wrap: wrap;
+}
+
+.training-account-win-heading strong {
+  color: var(--color-text-primary);
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.training-account-win-track {
+  display: flex;
+  height: 6px;
+  overflow: hidden;
+  border-radius: var(--control-radius);
+  background: var(--color-border);
+}
+
+.training-account-win-track > span {
+  flex-basis: 0;
+  background: var(--training-result-color);
+}
+
+.training-account-win-labels,
+.training-account-return-range,
+.training-account-return-axis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.training-account-win-labels > :is(button, span) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 24px;
+  font-size: 12px;
+}
+
+.training-account .training-account-win-labels button {
+  padding: 1px 4px;
+  border-color: transparent;
+  background: transparent;
+}
+
+.training-account .training-account-win-labels button:is(:hover, [aria-pressed="true"]) {
+  border-color: var(--color-accent-muted);
+  background: var(--color-accent-soft-background);
+}
+
+.training-account-win-key {
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  background: var(--training-result-color);
+}
+
+.training-account-return-chart { gap: 8px; }
+
+.training-account-return-range {
+  align-items: start;
+  gap: 6px;
+}
+
+.training-account-return-range dt,
+.training-account-return-axis {
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.training-account-return-range dd {
+  min-height: 27px;
+  color: var(--color-text-primary);
+  font-size: 16px;
+  line-height: 27px;
+  font-weight: 650;
+}
+
+.training-account .training-account-return-extreme {
+  min-height: 27px;
+  padding: 0 2px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--training-result-color);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.training-account .training-account-return-extreme:hover {
+  border-color: var(--color-border-strong);
+  color: var(--training-result-color);
+}
+
+.training-account-return-range > :nth-child(2),
+.training-account-return-axis > :nth-child(2) { text-align: center; }
+
+.training-account-return-range > :last-child,
+.training-account-return-axis > :last-child { text-align: end; }
+
+.training-account-return-scale { padding-inline: 10px; }
+
+.training-account-return-plot {
+  position: relative;
+  height: 58px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.training-account-return-zero {
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  border-left: 1px dashed var(--color-text-muted);
+  pointer-events: none;
+}
+
+.training-account .training-account-return-dot {
+  position: absolute;
+  display: grid;
+  width: 20px;
+  min-height: 20px;
+  padding: 0;
+  place-items: center;
+  transform: translate(-50%, -50%);
+  border-color: transparent;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.training-account-return-dot::before {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--training-result-color);
+  content: "";
+}
+
+.training-account .training-account-return-dot:is(:hover, :focus-visible) {
+  z-index: 1;
+  border-color: var(--training-result-color);
+}
+
+.training-account-return-axis { margin-top: 3px; }
+
+.training-account-holdings {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.training-account .training-account-holding {
+  display: grid;
+  align-content: start;
+  min-height: 93px;
+  gap: 4px;
+  padding: 9px;
+  text-align: start;
+  white-space: normal;
+}
+
+.training-account-holding > span small { display: inline-block; white-space: nowrap; }
+.training-account-holding > strong { font-size: 18px; }
+
+.training-account-filters {
+  justify-content: flex-start;
+  align-items: end;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.training-account-filters > label {
+  display: grid;
+  gap: 4px;
+}
+
+.training-account-filters :is(label, legend, fieldset > span) { color: var(--color-text-muted); }
+.training-account-filters input[type="search"] { width: 165px; }
+.training-account-filters input[type="number"] { width: 96px; }
+.training-account-filters input[aria-invalid="true"] { border-color: var(--color-error); }
+
+.training-account-filters fieldset {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 4px 0 0;
+  border: 0;
+}
+
+.training-account-filters legend { padding: 0; }
+.training-account-result-count { margin-inline-start: auto; align-self: center; }
+
+.training-account-table-scroll { overflow: auto; }
+
+.training-account-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: start;
+  white-space: nowrap;
+}
+
+.training-account-table :is(th, td) {
+  padding: 8px 9px;
+  border-bottom: 1px solid var(--color-row-border);
+  text-align: end;
+}
+
+.training-account-table :is(th, td):nth-child(-n + 2) { text-align: start; }
+.training-account-table thead { color: var(--color-text-muted); background: var(--color-table-header); }
+.training-account-table thead th { font-size: 12px; font-weight: 500; }
+.training-account-table tbody th { font-weight: 400; }
+.training-account-table tbody tr:last-child > * { border-bottom: 0; }
+.training-account-table tbody tr:hover { background: var(--color-row-hover); }
+.training-account-table strong { color: var(--color-text-primary); font-weight: 600; }
+.training-account-table .training-account-secondary { display: block; margin-top: 2px; }
+
+.training-account-instrument {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  line-height: 1.25;
+}
+
+.training-account-code {
+  color: var(--color-text-muted);
+  font-size: 11px;
+}
+
+.training-account-table .training-account-dates { margin-top: 4px; }
+
+.training-account-progress {
+  margin-inline-start: 6px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.training-account-progress.is-active { color: var(--color-accent-text); }
+
+.training-account-outcomes {
+  display: inline-flex;
+  gap: 5px;
+}
+
+.training-account-outcomes span + span::before {
+  margin-inline-end: 5px;
+  color: var(--color-text-muted);
+  content: "/";
+}
+
+.training-account-table .training-account-trend-cell { text-align: center; }
+
+.training-account-trend {
+  display: block;
+  width: 120px;
+  height: 36px;
+  margin-inline: auto;
+  fill: none;
+}
+
+.training-account-trend-key {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 2px;
+  font-size: 11px;
+}
+
+.training-account-trend-key span::before {
+  display: inline-block;
+  width: 9px;
+  margin: 0 3px 3px 0;
+  border-top: 2px solid currentColor;
+  content: "";
+}
+
+.training-account-trend-market { color: var(--color-text-muted); }
+.training-account-trend-equity { color: var(--color-accent-text); }
+.training-account-trend polyline {
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.training-account-trend-zero {
+  stroke: var(--color-border-strong);
+  stroke-dasharray: 3 3;
+}
+
+.training-account-notes { list-style: none; padding: 0; }
+
+.training-account-notes li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px 16px;
+  padding: 10px 12px;
+}
+
+.training-account-notes li + li { border-top: 1px solid var(--color-row-border); }
+
+.training-account-note-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.training-account-note-meta strong {
+  padding: 2px 6px;
+  border-radius: var(--control-radius);
+  color: var(--color-accent-text);
+  background: var(--color-accent-soft-background);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.training-account-notes p {
+  margin-top: 5px;
+  color: var(--color-text-primary);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.training-account-inline-empty { padding: 12px; color: var(--color-text-muted); }
+.training-account-inline-empty[role="alert"] { color: var(--color-error); }
+
+@container (width < 950px) {
+  .training-account-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .training-account-breakdown { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .training-account-holding-card { grid-column: 1 / -1; }
+}
+
+@container (width < 580px) {
+  .training-account-breakdown { grid-template-columns: minmax(0, 1fr); }
+}

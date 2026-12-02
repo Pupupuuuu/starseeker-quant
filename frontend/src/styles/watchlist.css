@@ -1,0 +1,19 @@
+.watchlist-heading {
+  margin: 0 10px;
+  color: var(--color-accent-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.watchlist-symbol {
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.watchlist-symbol:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: 3px;
+}

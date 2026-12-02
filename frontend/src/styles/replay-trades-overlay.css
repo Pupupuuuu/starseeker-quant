@@ -1,0 +1,84 @@
+.replay-trade-overlay,
+.replay-trade-bands,
+.replay-trade-leaders {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.replay-trade-leaders {
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.replay-trade-leaders line {
+  stroke: var(--replay-trade-color);
+  stroke-dasharray: 2 2;
+}
+
+.replay-trade-leaders circle {
+  fill: var(--replay-trade-color);
+}
+
+.replay-trade-overlay [data-trade-kind="B"] { --replay-trade-color: #ed6864; }
+.replay-trade-overlay [data-trade-kind="S"] { --replay-trade-color: #61a3ff; }
+.replay-trade-overlay [data-trade-kind="T"] { --replay-trade-color: var(--color-accent-text); }
+
+.replay-trade-bands {
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+}
+
+.replay-trade-bands stop { stop-color: var(--replay-band-color); }
+
+.replay-trade-bands [data-trade-pnl="gain"] { --replay-band-color: var(--color-market-up); }
+.replay-trade-bands [data-trade-pnl="loss"] { --replay-band-color: var(--color-market-down); }
+.replay-trade-bands [data-trade-pnl="even"] { --replay-band-color: var(--color-text-muted); }
+
+.replay-trade-icon {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  place-items: center;
+  transform: translate(-50%, -50%);
+  border: 1px solid var(--replay-trade-color);
+  border-radius: 3px;
+  color: var(--color-text-primary);
+  background: color-mix(in srgb, var(--replay-trade-color) 62%, var(--color-panel));
+  font: 700 10px/1 var(--font-family-mono);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.replay-trade-icon:disabled { pointer-events: none; }
+.replay-trade-icon[aria-pressed="true"] { box-shadow: 0 0 0 1px var(--color-text-primary); }
+.replay-trade-icon:is(:hover, :focus-visible) { z-index: 4; }
+
+.replay-trade-tooltip {
+  position: absolute;
+  display: none;
+  inset-inline-start: calc(100% + 5px);
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 4px 7px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 3px;
+  color: var(--color-text-primary);
+  background: var(--color-panel);
+  font: 11px/17px var(--font-family-mono);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.replay-trade-icon[data-tooltip-left="true"] .replay-trade-tooltip {
+  inset-inline-start: auto;
+  inset-inline-end: calc(100% + 5px);
+}
+
+.replay-trade-icon:not(:disabled):is(:hover, :focus-visible) .replay-trade-tooltip { display: grid; }

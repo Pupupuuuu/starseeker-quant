@@ -1,0 +1,10 @@
+{
+  "name": "starseeker-quant-desktop",
+  "productName": "觅星量化",
+  "version": "0.1.0",
+  "private": true,
+  "main": "main.cjs",
+  "devDependencies": {
+    "electron": "45.5.0"
+  }
+}

@@ -26,6 +26,7 @@ export default function DataImportContent() {
         && <p className="data-import-error" role="alert">{actionError.message}</p>}
       {pending?.type === "start" && <p role="status">正在启动导入…</p>}
       {pending?.type === "supplement" && <p role="status">正在启动 {pending.symbol} 数据补充…</p>}
+      {pending?.type === "replay-supplement" && <p role="status">正在启动盲测数据补充…</p>}
       {running ? <DataImportProgress job={job} /> : job && (
         <div className="data-import-status">
           <div className="data-import-status-line">

@@ -43,10 +43,10 @@ def _aggregate(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _calendar_projection(
-    symbol: str, snapshot: DetailSnapshot, index: int, event: ReplayEvent, day: ReplayMarketDay,
-    period: CalendarPeriod, clock: ReplayClock | None,
+    snapshot: DetailSnapshot, index: int, event: ReplayEvent, day: ReplayMarketDay,
+    period: CalendarPeriod, clock: ReplayClock, stored_snapshot: DetailSnapshot,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None, dict[str, Any] | None]:
-    cutoff = event_key(clock[0].isoformat(), clock[1]) if clock else event.key
+    cutoff = _key(clock)
     trade_day = day.row["date"]
     day_open = event_key(f"{trade_day}T09:30:00", "open")
     day_close = event_key(f"{trade_day}T15:00:00", "close")
@@ -80,7 +80,6 @@ def _calendar_projection(
         if current_rows:
             forming = _aggregate(current_rows)
 
-    stored_snapshot, _ = _calendar_snapshot(symbol, period, None)
     stored = {row["date"]: row for row in stored_snapshot.rows}
     rows = []
     for group in buckets.values():
@@ -91,25 +90,39 @@ def _calendar_projection(
     return rows, forming, opening
 
 
-def calendar_bars(
-    symbol: str, snapshot: DetailSnapshot, index: int, event: ReplayEvent, day: ReplayMarketDay, period: CalendarPeriod,
-    before: str | None, limit: int, *, clock: ReplayClock | None = None,
-) -> dict[str, Any]:
-    rows, forming, opening = _calendar_projection(symbol, snapshot, index, event, day, period, clock)
-    end = bisect_left(rows, before, key=lambda row: row["date"]) if before is not None else len(rows)
-    start = max(0, end - limit)
-    return {"rows": rows[start:end], "has_more": start > 0, "forming": forming, "opening": opening}
+@dataclass(frozen=True)
+class CalendarProjection:
+    snapshot: DetailSnapshot
+    forming: dict[str, Any] | None
+    opening: dict[str, Any] | None
+    source_version: str
+
+    def bars(self, before: str | None, limit: int) -> dict[str, Any]:
+        closed = len(self.snapshot.dates) - int(self.forming is not None)
+        end = bisect_left(self.snapshot.dates, before, hi=closed) if before is not None else closed
+        start = max(0, end - limit)
+        return {
+            "rows": [dict(row) for row in self.snapshot.rows[start:end]], "has_more": start > 0,
+            "forming": dict(self.forming) if self.forming is not None else None,
+            "opening": dict(self.opening) if self.opening is not None else None,
+        }
+
+    def moving_averages(self, start: str, end: str, periods: list[int]) -> dict[str, Any]:
+        return _moving_average_rows(
+            self.snapshot, date.fromisoformat(start), date.fromisoformat(end), periods, len(self.snapshot.rows),
+        )
 
 
-def calendar_moving_averages(
-    symbol: str, snapshot: DetailSnapshot, index: int, event: ReplayEvent, day: ReplayMarketDay, period: CalendarPeriod,
-    start: str, end: str, periods: list[int], *, clock: ReplayClock | None = None,
-) -> dict[str, Any]:
-    rows, forming, _ = _calendar_projection(symbol, snapshot, index, event, day, period, clock)
+def calendar_projection(
+    snapshot: DetailSnapshot, index: int, event: ReplayEvent, day: ReplayMarketDay, period: CalendarPeriod,
+    clock: ReplayClock,
+) -> CalendarProjection:
+    stored_snapshot, _ = _calendar_snapshot(snapshot.symbol, period, None)
+    rows, forming, opening = _calendar_projection(snapshot, index, event, day, period, clock, stored_snapshot)
     if forming is not None:
         rows.append(forming)
-    visible = _snapshot(symbol, snapshot.version, rows)
-    return _moving_average_rows(visible, date.fromisoformat(start), date.fromisoformat(end), periods, len(rows))
+    visible = _snapshot(snapshot.symbol, snapshot.version, rows)
+    return CalendarProjection(visible, forming, opening, stored_snapshot.version)
 
 
 def _read_minutes(

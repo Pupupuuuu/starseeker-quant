@@ -38,6 +38,12 @@ export type ReplayProfit = {
   breakEven: number | null;
 };
 
+export type ReplayPosition = {
+  remainingShares: number;
+  remainingCost: number | null;
+  unrealized: number;
+};
+
 export function replayFillId({ id, date, phase, timestamp, settlement, condition_source }: Pick<
   ReplayOrder, "id" | "date" | "phase" | "timestamp" | "settlement" | "condition_source"
 >): string {
@@ -223,5 +229,32 @@ export function calculateReplayProfit(orders: ReplayOrder[], mode: ReplayProfitM
     roundRealized: toYuan(roundRealized),
     roundTotal: toYuan(roundRealized + unrealized),
     breakEven: heldShares ? toYuan(remainingCost - roundRealized) / heldShares : null,
+  };
+}
+
+/**
+ * 只供持仓摘要使用的轻量版本，不分配盈亏明细和成交映射。
+ * 交易记录很多时，推进中的每次重绘只需要剩余持仓成本和浮盈亏。
+ */
+export function calculateReplayPosition(orders: ReplayOrder[], markPrice: number): ReplayPosition {
+  let shares = 0n;
+  let cost = 0n;
+  for (const order of orders) {
+    if (!isTradeFill(order)) continue;
+    const quantity = BigInt(order.shares);
+    if (order.action === "buy") {
+      shares += quantity;
+      cost += toCents(order.price) * quantity + orderFees(order);
+      continue;
+    }
+    if (quantity > shares) throw new Error("盲测成交记录中的卖出股数超过持仓。");
+    cost -= prorate(cost, quantity, shares);
+    shares -= quantity;
+  }
+  const remainingShares = Number(shares);
+  return {
+    remainingShares,
+    remainingCost: remainingShares ? toYuan(cost) / remainingShares : null,
+    unrealized: toYuan(toCents(markPrice) * shares - cost),
   };
 }

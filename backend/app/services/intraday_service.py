@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from array import array
 from bisect import bisect_left
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -16,7 +18,7 @@ import duckdb
 from app.core.config import intraday_data_path, market_database_path
 from app.services.detail_indicators import detail_indicator_columns
 from app.services.detail_service import DetailDataUnavailableError, _instrument_names, normalize_symbol
-from app.services.market_source import connect_market_database, imported_minute_version
+from app.services.market_source import _has_table, connect_market_database, imported_minute_version, imported_minute_versions
 
 
 class IntradayDataUnavailableError(RuntimeError):
@@ -58,6 +60,21 @@ class _DatabaseIndicators:
     columns: dict[str, array]
 
 
+@dataclass(frozen=True)
+class DatabaseMinutes:
+    path: Path
+    connection: duckdb.DuckDBPyConnection
+    versions: dict[str, str]
+    available: set[str]
+
+    def session_bars(self, symbol: str, period: str, trade_date: str) -> list[dict[str, Any]]:
+        records = self.connection.execute(f"""
+            SELECT {', '.join(_MARKET_COLUMNS)} FROM minute_bars
+            WHERE period = ? AND symbol = ? AND session_date = ? ORDER BY timestamp
+        """, [period, symbol, date.fromisoformat(trade_date)]).fetchall()
+        return _minute_records(records)
+
+
 def _canonical_interval(interval: str) -> tuple[str, str]:
     value = interval.strip().lower()
     directory = _INTERVALS.get(value)
@@ -89,13 +106,53 @@ def _json_value(value: Any) -> Any:
 
 
 def _legacy_item(root: Path | None, symbol: str, period: str) -> dict[str, Any] | None:
+    return _legacy_items(root, symbol, (period,)).get(period)
+
+
+def _legacy_items(root: Path | None, symbol: str, periods: tuple[str, ...]) -> dict[str, dict[str, Any]]:
     if root is None:
-        return None
+        return {}
     manifest_path = root / "manifest.json"
     if not manifest_path.is_file():
-        return None
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    return manifest["periods"].get(period, {}).get(symbol)
+        return {}
+    entries = json.loads(manifest_path.read_text(encoding="utf-8"))["periods"]
+    return {period: item for period in periods if (item := entries.get(period, {}).get(symbol)) is not None}
+
+
+@contextmanager
+def database_minutes(
+    symbol: str, periods: tuple[str, ...], *, calendar_period: str | None = None,
+) -> Iterator[DatabaseMinutes | None]:
+    path = market_database_path()
+    if path is None or not path.is_file():
+        yield None
+        return
+    path = path.resolve()
+    try:
+        with connect_market_database(path) as connection:
+            connection.begin()
+            requested = (*periods, calendar_period) if calendar_period is not None else periods
+            versions = imported_minute_versions(connection, requested, symbol)
+            candidates = [period for period in periods if period in versions]
+            available = {period for period, in connection.execute("""
+                SELECT candidate.period FROM unnest(?::VARCHAR[]) AS candidate(period)
+                WHERE EXISTS (SELECT 1 FROM minute_bars WHERE symbol = ? AND period = candidate.period)
+            """, [candidates, symbol]).fetchall()} if candidates else set()
+            yield DatabaseMinutes(path, connection, versions, available)
+    except duckdb.Error as exc:
+        raise IntradayDataUnavailableError(f"读取分钟线数据库失败：{exc}") from exc
+
+
+def _calendar_version(database: DatabaseMinutes | None, period: str, symbol: str) -> str | None:
+    if database is not None and _has_table(database.connection, "calendar_bars"):
+        version = database.versions.get(period)
+        if version is not None:
+            return version
+        if database.connection.execute("""
+            SELECT EXISTS (SELECT 1 FROM calendar_bars WHERE period = ? AND symbol = ?)
+        """, [period, symbol]).fetchone()[0]:
+            return None
+    return f"calendar-empty:{period}:{symbol}"
 
 
 def _database_source(symbol: str, period: str) -> tuple[Path, str, bool] | None:
@@ -185,6 +242,29 @@ def _database_page(
 
 
 class IntradayService:
+    def source_versions(
+        self, symbol: str, intervals: tuple[str, ...], *, calendar_period: str | None = None,
+    ) -> dict[str, str]:
+        if not intervals and calendar_period is None:
+            return {}
+        normalized = normalize_symbol(symbol)
+        periods = tuple(_canonical_interval(interval)[1] for interval in intervals)
+        with database_minutes(normalized, periods, calendar_period=calendar_period) as database:
+            versions = {period: database.versions[period] for period in database.available} if database else {}
+            missing = tuple(period for period in periods if database is None or period not in database.versions)
+            if calendar_period is not None and (version := _calendar_version(database, calendar_period, normalized)) is not None:
+                versions[calendar_period] = version
+        if not missing or (root := intraday_data_path()) is None:
+            return versions
+        try:
+            for period, item in _legacy_items(root, normalized, missing).items():
+                if not (root / period / f"{normalized}.parquet").is_file():
+                    raise IntradayDataUnavailableError("分钟线清单中的行情文件不存在。")
+                versions[period] = item["source_version"]
+        except (AttributeError, KeyError, TypeError, ValueError, OSError) as exc:
+            raise IntradayDataUnavailableError(f"读取分钟线清单失败：{exc}") from exc
+        return versions
+
     def source_version(self, symbol: str, interval: str, expected: str | None = None) -> str | None:
         """查询已入库的版本。未导入的周期或标的可以没有记录。"""
         _, directory = _canonical_interval(interval)
@@ -208,18 +288,9 @@ class IntradayService:
         _, period = _canonical_interval(interval)
         normalized = normalize_symbol(symbol)
         session = date.fromisoformat(trade_date)
-        database = _database_source(normalized, period)
-        if database is not None and database[1] == source_version and database[2]:
-            try:
-                with connect_market_database(database[0]) as connection:
-                    _check_version(connection, normalized, period, source_version)
-                    records = connection.execute(f"""
-                        SELECT {', '.join(_MARKET_COLUMNS)} FROM minute_bars
-                        WHERE period = ? AND symbol = ? AND session_date = ? ORDER BY timestamp
-                    """, [period, normalized, session]).fetchall()
-            except duckdb.Error as exc:
-                raise IntradayDataUnavailableError(f"读取当天分钟线失败：{exc}") from exc
-            return _minute_records(records)
+        with database_minutes(normalized, (period,)) as database:
+            if database is not None and database.versions.get(period) == source_version and period in database.available:
+                return database.session_bars(normalized, period, trade_date)
 
         tomorrow = (session + timedelta(days=1)).isoformat()
         result = self.bars(normalized, period, 300, before=tomorrow, source_version=source_version)

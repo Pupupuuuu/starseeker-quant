@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ReplayOrder } from "../src/app/replayApi.ts";
 import {
-  buildReplayTradeMarks, calculateReplayProfit, placeCalendarTrades, replayFillId,
+  buildReplayTradeMarks, calculateReplayPosition, calculateReplayProfit, placeCalendarTrades, replayFillId,
 } from "../src/components/replay/replayTrades.ts";
 
 function fill(day: number, action: "buy" | "sell", price: number, shares: number, fields: Partial<ReplayOrder> = {}): ReplayOrder {
@@ -112,6 +112,22 @@ test("先进先出逐批扣费，平均成本合并成一条色带，两者整�
   assert.equal(average.breakEven?.toFixed(4), "10.2688");
   assert.equal(fifo.roundTotal, 173.12);
   assert.equal(average.roundTotal, fifo.roundTotal);
+});
+
+test("持仓摘要使用轻量汇总并与平均成本结果一致", () => {
+  const orders = [
+    fill(1, "buy", 10, 300, { commission: 5.02 }),
+    fill(2, "sell", 11, 100, { commission: 5 }),
+    fill(2, "sell", 10, 100, { phase: "close", commission: 5 }),
+    fill(3, "buy", 9, 100, { commission: 5 }),
+  ];
+  const position = calculateReplayPosition(orders, 12);
+  const full = calculateReplayProfit(orders, "average", 12);
+  assert.deepEqual(position, {
+    remainingShares: full.remainingShares,
+    remainingCost: full.remainingCost,
+    unrealized: full.unrealized,
+  });
 });
 
 test("同日先买后卖时先进先出只销旧仓，加权平均按卖前全部持仓成本计价", () => {

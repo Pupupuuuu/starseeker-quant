@@ -3,6 +3,7 @@ import { fetchReplayReport, ReplayRequestError, type ReplayReport, type ReplaySe
 
 type ReportSnapshot = { session: ReplaySession; report: ReplayReport };
 type ReportFailure = { session: ReplaySession; message: string; stale: boolean };
+const REPORT_DEBOUNCE_MS = 180;
 
 function sameReportView(previous: ReplaySession, current: ReplaySession) {
   return previous.id === current.id && previous.symbol === current.symbol
@@ -20,19 +21,25 @@ export function useReplayReport(session: ReplaySession, enabled = true) {
   useEffect(() => {
     if (!enabled || current) return;
     const request = new AbortController();
-    fetchReplayReport(session.symbol, session.id, session.revision, request.signal).then((report) => {
-      if (!request.signal.aborted) {
-        setFailure(null);
-        setSnapshot({ session, report });
-      }
-    }).catch((caught: unknown) => {
-      if (!request.signal.aborted) setFailure({
-        session,
-        message: caught instanceof Error ? caught.message : "盲测分析加载失败。",
-        stale: caught instanceof ReplayRequestError && caught.status === 409,
-      });
-    });
-    return () => request.abort();
+    const timer = window.setTimeout(() => {
+      void fetchReplayReport(session.symbol, session.id, session.revision, request.signal)
+        .then((report) => {
+          if (!request.signal.aborted) {
+            setFailure(null);
+            setSnapshot({ session, report });
+          }
+        }).catch((caught: unknown) => {
+          if (!request.signal.aborted) setFailure({
+            session,
+            message: caught instanceof Error ? caught.message : "盲测分析加载失败。",
+            stale: caught instanceof ReplayRequestError && caught.status === 409,
+          });
+        });
+    }, REPORT_DEBOUNCE_MS);
+    return () => {
+      window.clearTimeout(timer);
+      request.abort();
+    };
   }, [attempt, current, enabled, session]);
 
   return {

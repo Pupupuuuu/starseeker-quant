@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
 from app.api.blind_replay import _errors, service as blind_replay_service
@@ -24,9 +24,15 @@ class TrainingAccountNote(BaseModel):
 
 
 @router.get("")
-def get_account() -> dict:
+def get_account(include_trends: bool = True) -> dict:
     with _errors():
-        return service.account()
+        return service.account(include_trends=include_trends)
+
+
+@router.get("/sessions")
+def get_sessions(session_id: Annotated[list[str], Query(min_length=1, max_length=50)]) -> dict:
+    with _errors():
+        return {"sessions": service.sessions(session_id)}
 
 
 @router.post("/notes")

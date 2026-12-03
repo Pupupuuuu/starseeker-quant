@@ -14,7 +14,7 @@ import {
 import { readReplayOrderPresets, ReplayOrderPresetSettings, writeReplayOrderPresets } from "./ReplayOrderPresets";
 import ReplayTradeDrawer from "./ReplayTradeDrawer";
 import { stepReplayOrderQuantity } from "./replayOrderQuantity";
-import { calculateReplayProfit, replayFillId } from "./replayTrades";
+import { calculateReplayPosition, replayFillId } from "./replayTrades";
 import { useReplayReport, type ReplayReportResource } from "./useReplayReport";
 import { type ReplayController } from "./useReplaySession";
 import "../../styles/replay.css";
@@ -90,7 +90,7 @@ function ReplayError({ replay }: { replay: ReplayController }) {
 
 function ReplayTotals({ session, review = false }: { session: ReplaySession; review?: boolean }) {
   const { orders, shares, price } = session;
-  const position = useMemo(() => !review && shares > 0 ? calculateReplayProfit(orders, "average", price) : null,
+  const position = useMemo(() => !review && shares > 0 ? calculateReplayPosition(orders, price) : null,
     [review, orders, shares, price]);
   const averagePrice = position?.remainingCost ?? null;
   const profitPercent = position && averagePrice ? position.unrealized / (averagePrice * shares) * 100 : null;
@@ -682,11 +682,12 @@ type ReplaySessionDialogProps = {
   onDialogChange: (dialog: ReplaySessionDialog | null) => void;
 };
 
-function ReplaySessionPanel({ replay, session, name, dialog, onDialogChange: setDialog, onNoteOrder }: ReplaySessionDialogProps & {
+function ReplaySessionPanel({ replay, session, name, dialog, onDialogChange: setDialog, onNoteOrder, statisticsVisible }: ReplaySessionDialogProps & {
   replay: ReplayController;
   session: ReplaySession;
   name?: string | null;
   onNoteOrder?: (index: number) => void;
+  statisticsVisible: boolean;
 }) {
   const independent = Boolean(session.test_period);
   const [presets, setPresets] = useState(() => readReplayOrderPresets(independent));
@@ -694,7 +695,8 @@ function ReplaySessionPanel({ replay, session, name, dialog, onDialogChange: set
   const completed = session.status !== "active";
   const busy = Boolean(replay.pending);
   const conditions = session.conditional_orders ?? [];
-  const report = useReplayReport(session, !replay.playing && !busy);
+  const reportNeeded = statisticsVisible || dialog === "orders" || dialog === "report";
+  const report = useReplayReport(session, reportNeeded && !replay.playing && !busy);
   const refreshFromDialog = () => { setDialog(null); replay.refresh(); };
 
   return (
@@ -715,10 +717,12 @@ function ReplaySessionPanel({ replay, session, name, dialog, onDialogChange: set
             {session.phase === "ready" ? <LimitStatus session={session} /> : null}
           </>
         )}
-        <ReplayReportStatus resource={report} onRefresh={replay.refresh} playing={replay.playing} />
-        {report.snapshot && <Suspense fallback={<p className="replay-muted" role="status">正在加载统计…</p>}>
-          <ReplayAnalysisOverview {...report.snapshot} compact renderOrders={renderReportOrders} onInspectTrades={replay.pause} />
-        </Suspense>}
+        {statisticsVisible && <>
+          <ReplayReportStatus resource={report} onRefresh={replay.refresh} playing={replay.playing} />
+          {report.snapshot && <Suspense fallback={<p className="replay-muted" role="status">正在加载统计…</p>}>
+            <ReplayAnalysisOverview {...report.snapshot} compact renderOrders={renderReportOrders} onInspectTrades={replay.pause} />
+          </Suspense>}
+        </>}
         {completed && (
           <div className="replay-report-footer">
             <LimitStatus session={session} />
@@ -781,13 +785,15 @@ function ReplaySessionPanel({ replay, session, name, dialog, onDialogChange: set
   );
 }
 
-export function ReplayControls({ replay, name, dialog, onDialogChange, entryOnly = false, onSessionEnter, onDismiss, onNoteOrder }: ReplaySessionDialogProps & {
+export function ReplayControls({ replay, name, dialog, onDialogChange, entryOnly = false, onSessionEnter, onDismiss, onNoteOrder,
+  statisticsVisible = true }: ReplaySessionDialogProps & {
   replay: ReplayController;
   name?: string | null;
   entryOnly?: boolean;
   onSessionEnter?: () => void;
   onDismiss?: () => void;
   onNoteOrder?: (index: number) => void;
+  statisticsVisible?: boolean;
 }) {
   useEffect(() => {
     if (entryOnly && replay.session) onSessionEnter?.();
@@ -797,7 +803,7 @@ export function ReplayControls({ replay, name, dialog, onDialogChange, entryOnly
   }, [entryOnly, onDismiss, replay.modalOpen, replay.pending, replay.session]);
   if (entryOnly && replay.session) return null;
   if (replay.session) return <ReplaySessionPanel key={replay.session.id} replay={replay} session={replay.session} name={name}
-    dialog={dialog} onDialogChange={onDialogChange} onNoteOrder={onNoteOrder} />;
+    dialog={dialog} onDialogChange={onDialogChange} onNoteOrder={onNoteOrder} statisticsVisible={statisticsVisible} />;
   const stock = name && name !== replay.symbol ? `${name} ${replay.symbol}` : replay.symbol;
   return (
     <div className="replay-launcher">

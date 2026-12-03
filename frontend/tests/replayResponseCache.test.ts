@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  fetchReplayBars, fetchReplayMovingAverages, fetchReplayTimeSharing, readCachedReplayBars, readCachedReplayTimeSharing,
+  fetchReplayBars, fetchReplayMovingAverages, fetchReplayTimeSharing, prefetchReplayBars,
+  readCachedReplayBars, readCachedReplayTimeSharing, replayChartCutoff,
 } from "../src/app/replayApi.ts";
 import { createReplayResponseCache } from "../src/app/replayResponseCache.ts";
 
@@ -127,4 +128,53 @@ test("行情读取失败或取消时，切回周期仍可重新请求", async (t
   assert.equal(readCachedReplayBars("600487.SH", "one", "daily", scope), undefined);
   await fetchReplayBars("600487.SH", "one", "daily", scope);
   assert.equal(fetch.mock.callCount(), 3);
+});
+
+test("实际切周期复用在途预取，取消悬停不影响实际读取", async (t) => {
+  const hover = new AbortController();
+  const opened = new AbortController();
+  const scope = { ...replayChartCutoff({ date: "1000000002", phase: "open" }), cache: createReplayResponseCache() };
+  let respond!: (response: Response) => void;
+  const fetch = t.mock.method(globalThis, "fetch", (_path, _options?: RequestInit) => new Promise<Response>((resolve) => {
+    respond = resolve;
+  }));
+
+  const warm = prefetchReplayBars("blind", "round", "weekly", { ...scope, signal: hover.signal });
+  const canceled = assert.rejects(warm, { name: "AbortError" });
+  const foreground = fetchReplayBars("blind", "round", "weekly", { ...scope, signal: opened.signal });
+  hover.abort();
+  await canceled;
+  assert.equal(fetch.mock.callCount(), 1);
+  const [path, options] = fetch.mock.calls[0].arguments;
+  assert.equal(path, "/api/blind-replay/round/bars?interval=weekly&limit=300&through=1000000002T09%3A30%3A00&through_phase=open");
+  assert.equal(options?.signal?.aborted, false);
+  respond(Response.json({ rows: [] }));
+  const result = await foreground;
+  assert.strictEqual(readCachedReplayBars("blind", "round", "weekly", scope), result);
+  assert.strictEqual(await fetchReplayBars("blind", "round", "weekly", scope), result);
+  assert.equal(readCachedReplayBars("blind", "round", "weekly", { ...scope, throughPhase: "close" }), undefined);
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("离开预取的周期会取消请求，迟到结果不影响重新读取", async (t) => {
+  const hover = new AbortController();
+  const scope = { ...replayChartCutoff({ date: "1000000002", phase: "ready" }), cache: createReplayResponseCache() };
+  let respond!: (response: Response) => void;
+  const fetch = t.mock.method(globalThis, "fetch", (_path, _options?: RequestInit) => new Promise<Response>((resolve) => {
+    respond = resolve;
+  }));
+  const warm = prefetchReplayBars("blind", "round", "5min", { ...scope, signal: hover.signal });
+  const canceled = assert.rejects(warm, { name: "AbortError" });
+  const previousRespond = respond;
+  hover.abort();
+  await canceled;
+  assert.equal(fetch.mock.calls[0].arguments[1]?.signal?.aborted, true);
+
+  const foreground = fetchReplayBars("blind", "round", "5min", scope);
+  assert.equal(fetch.mock.callCount(), 2);
+  respond(Response.json({ rows: [], has_more: true }));
+  const result = await foreground;
+  previousRespond(Response.json({ rows: [], has_more: false }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.strictEqual(await fetchReplayBars("blind", "round", "5min", scope), result);
 });

@@ -48,17 +48,25 @@ export type SymbolImportResult = ImportReport & {
   status: Exclude<ImportStatus, "running">;
 };
 
-export type SymbolImportJob = ImportProgress & {
-  kind: "symbol";
+type SupplementReport = ImportProgress & {
   id: string;
-  symbol: string;
   periods: SupplementPeriod[];
   status: ImportStatus;
   error?: string | null;
   results: SymbolImportResult[];
 };
 
-export type DataImportJob = FolderImportJob | SymbolImportJob;
+type SymbolImportJob = SupplementReport & { kind: "symbol"; symbol: string };
+type ReplayImportJob = SupplementReport & { kind: "replay"; session_id: string } & (
+  | { source: "stock"; symbol: string }
+  | { source: "blind"; symbol: null }
+);
+export type SupplementJob = SymbolImportJob | ReplayImportJob;
+export type DataImportJob = FolderImportJob | SupplementJob;
+
+export function isSupplementJob(job: DataImportJob): job is SupplementJob {
+  return job.kind === "symbol" || job.kind === "replay";
+}
 
 export type DataImportState = {
   directories: Partial<Record<DataImportPeriod, string>>;
@@ -66,10 +74,17 @@ export type DataImportState = {
   has_active_library?: boolean;
 };
 
+export type SupplementTarget =
+  | { type: "supplement"; symbol: string }
+  | ({ type: "replay-supplement"; session_id: string } & (
+    | { source: "stock"; symbol: string }
+    | { source: "blind" }
+  ));
+
 export type DataImportAction =
   | { type: "directory"; period: DataImportPeriod; directory: string }
   | { type: "start"; period: DataImportPeriod }
-  | { type: "supplement"; symbol: string; periods: SupplementPeriod[]; allow_synthesis?: boolean };
+  | (SupplementTarget & { periods: SupplementPeriod[]; allow_synthesis?: boolean });
 
 export type DataImportDirectories = {
   directory: string | null;
@@ -90,10 +105,11 @@ export async function requestDataImport(signal: AbortSignal, action?: DataImport
     }),
   });
   if (!response.ok) {
-    if (response.status === 404 && (type === "directory" || type === "supplement")) {
+    const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+    if (response.status === 404 && (type === "directory" || type === "supplement"
+      || (type === "replay-supplement" && body?.detail === "Not Found"))) {
       throw new Error("本机后端尚未加载新版数据接口，请重新启动觅星量化后再试。");
     }
-    const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
     const fallback = type === "directory" ? "无法保存目录" : type ? "无法开始导入" : "无法读取导入状态";
     throw new Error(typeof body?.detail === "string" ? body.detail : fallback);
   }

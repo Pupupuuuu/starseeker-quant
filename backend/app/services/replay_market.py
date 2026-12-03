@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from heapq import merge
 from itertools import groupby
+from threading import Lock
 from typing import Any
 
-from app.services.intraday_service import IntradayDataUnavailableError, IntradayService, IntradaySourceChangedError
+from app.core.config import market_library_scope
+from app.services.intraday_service import (
+    DatabaseMinutes, IntradayDataUnavailableError, IntradayService, IntradaySourceChangedError, database_minutes,
+)
 from app.services.replay_timeline import (
     MINUTE_PERIODS, MinutePeriod, ReplayEvent, ReplayPeriod, chart_minute_bar, day_events,
     first_minute_bar, has_minute_session, project_day,
@@ -37,11 +42,70 @@ class ReplayMarketDay:
 class ReplayMarket:
     def __init__(self) -> None:
         self._minutes = IntradayService()
+        self._days: OrderedDict[tuple, ReplayMarketDay] = OrderedDict()
+        self._day_lock = Lock()
 
     def version(self, symbol: str, period: str, versions: dict[str, str]) -> str | None:
         return self._minutes.source_version(symbol, period, versions.get(period))
 
+    def versions(
+        self, symbol: str, periods: tuple[str, ...], *, calendar_period: str | None = None,
+    ) -> dict[str, str]:
+        return self._minutes.source_versions(symbol, periods, calendar_period=calendar_period)
+
     def day(self, symbol: str, row: dict[str, Any], versions: dict[str, str]) -> ReplayMarketDay:
+        applicable = tuple(period for period in MINUTE_PERIODS if period in versions)
+        if not applicable:
+            return ReplayMarketDay(row, [], day_events(row, []))
+        with database_minutes(symbol, applicable) as database:
+            if database is not None and all(
+                period in database.available and database.versions[period] == versions[period] for period in applicable
+            ):
+                return self._database_day(database, symbol, row, applicable)
+        # 已固定的旧版本仍可能来自 Parquet；版本不相符时沿用原有换源规则。
+        return self._fallback_day(symbol, row, versions)
+
+    def _database_day(
+        self, database: DatabaseMinutes, symbol: str, row: dict[str, Any], periods: tuple[MinutePeriod, ...],
+    ) -> ReplayMarketDay:
+        key = (market_library_scope(), database.path, symbol, row["date"], row["open"], row["close"],
+               row.get("high"), row.get("low"), tuple((period, database.versions[period]) for period in periods))
+        with self._day_lock:
+            cached = self._days.get(key)
+            if cached is not None:
+                self._days.move_to_end(key)
+                return cached if cached.row is row else replace(cached, row=row)
+
+        day = None
+        for period in periods:
+            candidates = database.session_bars(symbol, period, row["date"])
+            day = self._minute_day(row, candidates, period, database.versions[period])
+            if day is not None:
+                break
+        if day is None:
+            day = ReplayMarketDay(row, [], day_events(row, []))
+        with self._day_lock:
+            self._days[key] = day
+            self._days.move_to_end(key)
+            if len(self._days) > 16:
+                self._days.popitem(last=False)
+        return day
+
+    @staticmethod
+    def _minute_day(
+        row: dict[str, Any], candidates: list[dict[str, Any]], period: MinutePeriod, version: str,
+        source_changed: bool = False,
+    ) -> ReplayMarketDay | None:
+        if has_minute_session(candidates, interval=period, day=row["date"]) and (
+            abs(candidates[0]["open"] - row["open"]) < 0.000001
+            and abs(candidates[-1]["close"] - row["close"]) < 0.000001
+        ):
+            return ReplayMarketDay(
+                row, candidates, day_events(row, candidates, interval=period), period, version, source_changed,
+            )
+        return None
+
+    def _fallback_day(self, symbol: str, row: dict[str, Any], versions: dict[str, str]) -> ReplayMarketDay:
         trade_date = row["date"]
         source_changed = False
         # 当日用最细的完整周期驱动时钟，较粗周期从同一组已揭晓报价合成。
@@ -66,13 +130,8 @@ class ReplayMarket:
                 source_changed = True
                 version = latest
                 candidates = self._minutes.session_bars(symbol, period, trade_date, version)
-            if has_minute_session(candidates, interval=period, day=trade_date) and (
-                abs(candidates[0]["open"] - row["open"]) < 0.000001
-                and abs(candidates[-1]["close"] - row["close"]) < 0.000001
-            ):
-                return ReplayMarketDay(
-                    row, candidates, day_events(row, candidates, interval=period), period, version, source_changed,
-                )
+            if (day := self._minute_day(row, candidates, period, version, source_changed)) is not None:
+                return day
         return ReplayMarketDay(row, [], day_events(row, []), source_changed=source_changed)
 
     def history(

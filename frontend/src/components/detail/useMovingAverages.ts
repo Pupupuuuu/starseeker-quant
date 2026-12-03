@@ -96,7 +96,11 @@ export function useMovingAverages(
     setLoading(true);
     const query = { start: queryStart, end: queryEnd, periods: periods.split(",").map(Number), signal: controller.signal };
     const request = replayId
-      ? fetchReplayMovingAverages(symbol, replayId, { ...query, interval: interval as ReplayPeriod, through, throughPhase, cache })
+      ? Promise.resolve().then(() => {
+        // 切换回放图表时，让已清理的挂载直接结束。
+        query.signal.throwIfAborted();
+        return fetchReplayMovingAverages(symbol, replayId, { ...query, interval: interval as ReplayPeriod, through, throughPhase, cache });
+      })
       : isCalendarBarPeriod(interval)
         ? fetchMovingAverages(symbol, { ...query, snapshotVersion, period: interval })
         : fetchIntradayMovingAverages(symbol, interval, { ...query, sourceVersion: snapshotVersion });

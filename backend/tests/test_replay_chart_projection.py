@@ -12,7 +12,8 @@ import duckdb
 from app.api import blind_replay, replay
 from app.services.detail_snapshot import _snapshot
 from app.services.market_import import _SCHEMA
-from app.services.replay_chart_projection import _read_minutes
+from app.services.replay_chart_projection import _read_minutes, calendar_projection
+from app.services.replay_service import _build_chart_projection
 
 
 class ReplayChartProjectionTest(unittest.TestCase):
@@ -181,6 +182,69 @@ class ReplayChartProjectionTest(unittest.TestCase):
         self.assertEqual((closing["date"], closing["phase"]), (dates[14], "close"))
         bars = replay.visible_bars(self.symbol, first["id"], "weekly")
         self.assertEqual((bars["rows"][-1]["close"], bars["forming"]), (100.0, None))
+
+    def test_k_lines_and_averages_reuse_the_calendar_at_the_same_cutoff(self) -> None:
+        dates = self.snapshot.dates
+        with duckdb.connect(str(self.database)) as connection:
+            connection.execute("""
+                INSERT INTO calendar_bars VALUES
+                ('weekly', ?, ?, ?, 11, 120, 9, 100, 2000, 20000, 'qfq', 'raw', NULL)
+            """, [self.symbol, dates[10], dates[14]])
+            connection.execute("INSERT INTO minute_import_versions VALUES ('weekly', ?, 'raw-v1')", [self.symbol])
+        opening = self._act(self._stock_session(), period="weekly")
+        closing = self._act(opening, period="weekly")
+        session_id = closing["id"]
+
+        def weekly():
+            return replay.visible_bars(self.symbol, session_id, "weekly", through="2099-12-31")
+
+        def weekly_averages():
+            return replay.visible_moving_averages(self.symbol, session_id, dates[5], dates[14], "1", "weekly")
+
+        with (
+            patch("app.services.replay_service._build_chart_projection", wraps=_build_chart_projection) as context,
+            patch("app.services.replay_service.calendar_projection", wraps=calendar_projection) as calendar,
+        ):
+            first = weekly()
+            self.assertEqual(first["rows"][-1]["close"], 100.0)
+            first["rows"][-1]["close"] = 0
+            self.assertEqual(weekly_averages()["rows"][-1]["values"], {"1": 100.0})
+            self.assertEqual(weekly()["rows"][-1]["close"], 100.0)
+            replay.visible_bars(self.symbol, session_id, "daily")
+            context.assert_called_once()
+            calendar.assert_called_once()
+
+            with duckdb.connect(str(self.database)) as connection:
+                connection.execute("UPDATE calendar_bars SET close = 101 WHERE period = 'weekly'")
+                connection.execute("UPDATE minute_import_versions SET version = 'raw-v2' WHERE period = 'weekly'")
+            self.assertEqual(weekly_averages()["rows"][-1]["values"], {"1": 101.0})
+            self.assertEqual(weekly()["rows"][-1]["close"], 101.0)
+            self.assertEqual(calendar.call_count, 2)
+            context.assert_called_once()
+
+    def test_chart_context_rebuilds_after_minute_versions_change_and_rewind(self) -> None:
+        dates = self.snapshot.dates
+        opening = self._act(self._stock_session())
+        closing = self._act(opening)
+        next_open = self._act(closing)
+        session_id = next_open["id"]
+
+        def daily():
+            return replay.visible_bars(self.symbol, session_id, "daily", through=next_open["timestamp"], through_phase="open")
+
+        with patch("app.services.replay_service._build_chart_projection", wraps=_build_chart_projection) as context:
+            self.assertEqual(daily()["opening"]["date"], dates[11])
+            self._put_minutes(dates[10:12])
+            with duckdb.connect(str(self.database)) as connection:
+                connection.execute("INSERT INTO minute_import_versions VALUES ('1min', ?, 'fresh')", [self.symbol])
+            self.assertEqual(daily()["opening"]["date"], dates[11])
+            self.assertEqual(context.call_count, 2)
+
+            rewound = self._act(next_open, action="rewind_day")
+            cached_cutoff = daily()
+            self.assertIsNone(cached_cutoff["opening"])
+            self.assertEqual(cached_cutoff["rows"][-1]["date"], rewound["date"])
+            self.assertEqual(context.call_count, 3)
 
     def test_anonymous_time_sharing_masks_nested_days_and_timestamps(self) -> None:
         self._put_minutes(self.snapshot.dates[8:11])

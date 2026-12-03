@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { requestDataImport, type DataImportAction, type DataImportJob, type DataImportState } from "../app/dataImportApi";
+import { isSupplementJob, requestDataImport, type DataImportAction, type DataImportJob, type DataImportState } from "../app/dataImportApi";
 
 export function useDataImport(onImportComplete: (job: DataImportJob) => void) {
   const [state, setState] = useState<DataImportState | null>(null);
@@ -32,7 +32,7 @@ export function useDataImport(onImportComplete: (job: DataImportJob) => void) {
       setReadError(null);
       if (previous !== undefined && job && job.status !== "running"
         && (previous?.id !== job.id || previous.status !== job.status)) {
-        if (job.kind !== "symbol") setReportId(job.id);
+        if (!isSupplementJob(job)) setReportId(job.id);
         onImportComplete(job);
       }
       return result;

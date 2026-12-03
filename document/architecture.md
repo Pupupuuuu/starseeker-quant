@@ -50,6 +50,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop\Build-Desktop.ps1 
 
 行情保存在 DuckDB。应用一次读取一套行情库。自选、个股复盘和匿名盲测分别使用独立的 SQLite 文件。训练场次保存所属行情库的标识，以便恢复时使用对应的行情。CSV 的目录配置与行情库的选择分别存储。
 
+个股复盘和匿名盲测的 SQLite 表结构在服务启动时统一初始化并按 `PRAGMA user_version` 迁移；普通读取使用只读连接，不在请求中建表、改索引或创建目录。写请求仍使用事务和锁等待，启动迁移失败时相关记录接口返回存储不可用。
+
+匿名盲测的开局弹窗只读取当前行情库的进行中场次。新开局和续练直接使用已返回的本局状态。历史复盘、笔记定位和场次刷新按场次标识读取本局，由后端按揭晓规则返回行情和交易记录。
+
 ## 数据保存位置
 
 源码版的全新默认行情库是项目下的 `data/market/market.duckdb`。如有旧版数据，应用可继续登记原库。CSV 目录设置和个人记录写入数据根目录。其优先顺序是 `STARSEEKER_MARKET_DATA_ROOT`、已存在的 `E:\StarSeeker Quant Data`、系统用户数据目录。库列表默认保存在 `%LOCALAPPDATA%\StarSeeker Quant\data\market\libraries.json`，显式设置数据根后随该目录保存。两类默认缓存位于项目的 `.cache/market/` 和 `.cache/detail/`，绘图等界面状态由浏览器保存。源码启动器的日志位于 `%LOCALAPPDATA%\StarSeeker Quant\logs\`。

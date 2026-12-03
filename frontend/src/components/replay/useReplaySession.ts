@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  actOnReplay, BLIND_REPLAY_SOURCE, extendBlindReplay, fetchReplayState, ReplayRequestError, setBlindReplayReveal, startReplay,
+  actOnReplay, BLIND_REPLAY_SOURCE, extendBlindReplay, fetchBlindReplaySession, fetchReplayState, ReplayRequestError,
+  setBlindReplayReveal, startReplay,
   type ReplayAction, type ReplayPeriod, type ReplaySession, type ReplayStartInput, type ReplayState,
 } from "../../app/replayApi";
 
@@ -33,13 +34,21 @@ function loadPlaybackSettings(key: string): PlaybackSettings {
   }
 }
 
-export function useReplaySession(symbol: string, options: { initialModalOpen?: boolean } = {}) {
+function findSession(state: ReplayState, sessionId: string) {
+  return state.active?.id === sessionId ? state.active : state.history.find(({ id }) => id === sessionId);
+}
+
+export function useReplaySession(symbol: string, { initialModalOpen = true, initialSession, dataRevision }: {
+  initialModalOpen?: boolean;
+  initialSession?: ReplaySession;
+  dataRevision?: number;
+} = {}) {
   const settingsKey = symbol === BLIND_REPLAY_SOURCE ? `${playbackSettingsKey}.blind` : playbackSettingsKey;
-  const [session, setSession] = useState<ReplaySession | null>(null);
+  const [session, setSession] = useState<ReplaySession | null>(initialSession ?? null);
   const [loadVersion, setLoadVersion] = useState(0);
   const [catalog, setCatalog] = useState<ReplayState | null>(null);
   // 详情页点击「盲测」后，入口直接展示设置弹窗，避免先出现一层空的过渡页。
-  const [modalOpen, setModalOpen] = useState(options.initialModalOpen ?? true);
+  const [modalOpen, setModalOpen] = useState(initialModalOpen);
   const [playing, setPlaying] = useState(false);
   const [playbackTiming, setPlaybackTiming] = useState<PlaybackTiming | null>(null);
   const [focusedPeriod, setFocusedPeriod] = useState<ReplayPeriod>("daily");
@@ -48,19 +57,25 @@ export function useReplaySession(symbol: string, options: { initialModalOpen?: b
   const [error, setError] = useState<ReplayError | null>(null);
   const requestRef = useRef<AbortController | null>(null);
   const autoplayTimer = useRef<number | undefined>(undefined);
+  const seenDataRevision = useRef(dataRevision);
+  const loadedSymbol = useRef(symbol);
+  const sessionId = session?.id;
   const period = session?.available_periods?.includes(focusedPeriod) ? focusedPeriod : "daily";
   const awaitingDeadline = Boolean(session?.awaiting_deadline);
   const canDecide = Boolean(session?.status === "active"
     && (session.decision_periods?.includes(period) ?? (session.phase !== "ready" && period === "daily")));
 
   useEffect(() => {
-    setSession(null);
-    setCatalog(null);
-    setModalOpen(false);
-    setPlaying(false);
-    setFocusedPeriod("daily");
-    setPending(null);
-    setError(null);
+    if (loadedSymbol.current !== symbol) {
+      loadedSymbol.current = symbol;
+      setSession(null);
+      setCatalog(null);
+      setModalOpen(false);
+      setPlaying(false);
+      setFocusedPeriod("daily");
+      setPending(null);
+      setError(null);
+    }
     return () => {
       requestRef.current?.abort();
       requestRef.current = null;
@@ -101,7 +116,22 @@ export function useReplaySession(symbol: string, options: { initialModalOpen?: b
     }
   }, []);
 
-  const enterSession = (saved: ReplaySession) => {
+  useEffect(() => {
+    if (seenDataRevision.current === dataRevision || pending || requestRef.current) return;
+    seenDataRevision.current = dataRevision;
+    if (!sessionId) return;
+    // 补数后重新读取可用周期，保留当前图表视图和推进状态。
+    if (symbol === BLIND_REPLAY_SOURCE) {
+      void run("refresh", (signal) => fetchBlindReplaySession(sessionId, signal), setSession);
+      return;
+    }
+    void run("refresh", (signal) => fetchReplayState(symbol, signal), (state) => {
+      const saved = findSession(state, sessionId);
+      if (saved) setSession(saved);
+    });
+  }, [dataRevision, pending, run, sessionId, symbol]);
+
+  const enterSession = useCallback((saved: ReplaySession) => {
     setPlaying(false);
     setFocusedPeriod("daily");
     setSession(saved);
@@ -109,20 +139,31 @@ export function useReplaySession(symbol: string, options: { initialModalOpen?: b
     setCatalog(null);
     setModalOpen(false);
     setError(null);
-  };
+  }, []);
 
   const open = useCallback((mode: "setup" | "session" = "setup", sessionId?: string) => {
     setPlaying(false);
     setModalOpen(mode === "setup");
-    void run("load", (signal) => fetchReplayState(symbol, signal), (state) => {
+    if (symbol === BLIND_REPLAY_SOURCE && sessionId) {
+      void run("load", (signal) => fetchBlindReplaySession(sessionId, signal), enterSession);
+      return;
+    }
+    void run("load", async (signal) => {
+      if (symbol === BLIND_REPLAY_SOURCE) {
+        // 设置弹窗挂载后立即关闭时，无需读取活动场次。
+        await Promise.resolve();
+        signal.throwIfAborted();
+      }
+      return fetchReplayState(symbol, signal);
+    }, (state) => {
       const saved = sessionId
-        ? (state.active?.id === sessionId ? state.active : state.history.find(({ id }) => id === sessionId))
+        ? findSession(state, sessionId)
         : mode === "session" ? state.active : null;
       if (saved) enterSession(saved);
       else setCatalog(state);
       if (sessionId && !saved) setError({ message: "该盲测场次已无法打开。", conflict: false });
     });
-  }, [run, symbol]);
+  }, [enterSession, run, symbol]);
 
   const close = () => {
     if (pending === "start") return;
@@ -130,8 +171,8 @@ export function useReplaySession(symbol: string, options: { initialModalOpen?: b
     setError(null);
   };
 
-  const start = (input: ReplayStartInput) => {
-    void run("start", (signal) => startReplay(symbol, input, signal), enterSession);
+  const start = (input: ReplayStartInput, onStarted = enterSession) => {
+    void run("start", (signal) => startReplay(symbol, input, signal), onStarted);
   };
 
   const backToChooser = () => {
@@ -144,8 +185,12 @@ export function useReplaySession(symbol: string, options: { initialModalOpen?: b
       open();
       return;
     }
+    if (symbol === BLIND_REPLAY_SOURCE) {
+      void run("refresh", (signal) => fetchBlindReplaySession(session.id, signal), enterSession);
+      return;
+    }
     void run("refresh", (signal) => fetchReplayState(symbol, signal), (state) => {
-      const saved = state.active?.id === session.id ? state.active : state.history.find((round) => round.id === session.id);
+      const saved = findSession(state, session.id);
       if (saved) {
         enterSession(saved);
       } else {

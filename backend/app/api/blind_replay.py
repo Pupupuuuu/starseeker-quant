@@ -65,10 +65,22 @@ def list_sessions() -> dict:
         return service.list_sessions()
 
 
+@router.get("/active")
+def active_session() -> dict:
+    with _errors():
+        return {"active": service.active_session()}
+
+
 @router.post("/start")
 def start_session(request: BlindReplayStart) -> dict:
     with _errors():
         return service.start(**request.model_dump())
+
+
+@router.get("/{session_id}")
+def get_session(session_id: str) -> dict:
+    with _errors():
+        return service.get_session(session_id)
 
 
 @router.delete("/{session_id}")

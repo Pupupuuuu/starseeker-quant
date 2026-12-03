@@ -14,13 +14,14 @@ from app.api.data_import import router as data_import_router
 from app.api.market import router as market_router
 from app.api.market_libraries import router as market_libraries_router
 from app.api.detail import router as detail_router
-from app.api.blind_replay import router as blind_replay_router
-from app.api.replay import router as replay_router
+from app.api.blind_replay import router as blind_replay_router, service as blind_replay_service
+from app.api.replay import router as replay_router, service as replay_service
 from app.api.training_account import router as training_account_router
 from app.api.watchlist import router as watchlist_router
 from app.core.config import load_market_libraries, market_data_path, use_market_libraries
 from app.services.market_snapshot import MarketSnapshotError, market_snapshot_cache
 from app.services.market_source import MarketDatabaseBusyError, daily_source
+from app.services.replay_service import ReplayStorageUnavailableError
 
 
 logger = logging.getLogger(__name__)
@@ -68,9 +69,20 @@ def _prepare_market_cache() -> None:
         logger.exception("启动时准备行情缓存失败，读取行情时可重试")
 
 
+def _prepare_replay_storage() -> None:
+    for name, service in (("个股盲测", replay_service), ("匿名盲测", blind_replay_service)):
+        try:
+            service.initialize_storage()
+        except ReplayStorageUnavailableError:
+            logger.exception("启动时初始化%s存储失败，相关请求暂不可用", name)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.market_requests = _MarketRequestGate()
+
+    # 结构迁移只在启动阶段执行，避免普通 GET 请求触发 DDL 或目录写入。
+    await asyncio.to_thread(_prepare_replay_storage)
 
     async def warm_market():
         async with app.state.market_requests.request():

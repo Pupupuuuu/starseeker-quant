@@ -23,7 +23,7 @@ export default function MarketLibraryContent({ onActiveChange }: {
   const [deleting, setDeleting] = useState<MarketLibrary | null>(null);
   const changing = useRef(false);
   const importing = importer.state?.job?.status === "running"
-    || importer.pending?.type === "start" || importer.pending?.type === "supplement";
+    || Boolean(importer.pending && importer.pending.type !== "directory");
 
   useEffect(() => {
     const controller = new AbortController();
@@ -65,7 +65,7 @@ export default function MarketLibraryContent({ onActiveChange }: {
   return (
     <div className="data-import market-library">
       <div className="market-library-toolbar">
-        <p className="data-import-description">行情读取、CSV 导入和个股补充使用当前行情库。</p>
+        <p className="data-import-description">行情读取、CSV 导入和数据补充使用当前行情库。</p>
         <button type="button" className="detail-tool-button" disabled={!state || Boolean(pending)} onClick={() => {
           setActionError(null);
           setAdding(true);

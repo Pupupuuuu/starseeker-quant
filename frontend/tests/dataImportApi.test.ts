@@ -48,3 +48,34 @@ test("旧后端缺少新版导入接口时提示重启，保留目录校验错�
   );
   await assert.rejects(requestDataImport(signal, save), /请选择存在的本机绝对目录/);
 });
+
+test("盲测补充按场次发起请求，匿名场次无需标的", async ({ mock }) => {
+  const job = { kind: "replay", source: "blind", session_id: "blind-round", id: "replay-supplement",
+    symbol: null, periods: ["weekly"], status: "running", files_total: 1, files_done: 0, results: [] };
+  const fetch = mock.method(globalThis, "fetch", async () => Response.json({ directories: {}, job }));
+  const { signal } = new AbortController();
+
+  const result = await requestDataImport(signal, {
+    type: "replay-supplement", source: "blind", session_id: "blind-round", periods: ["weekly"], allow_synthesis: true,
+  });
+  await requestDataImport(signal, {
+    type: "replay-supplement", source: "stock", session_id: "stock-round", symbol: "600487.SH", periods: ["5min"],
+  });
+
+  assert.deepEqual(fetch.mock.calls.map(({ arguments: [path, options] }) => [path, options.method, JSON.parse(options.body)]), [
+    ["/api/data-import/replay-supplement", "POST", {
+      source: "blind", session_id: "blind-round", periods: ["weekly"], allow_synthesis: true,
+    }],
+    ["/api/data-import/replay-supplement", "POST", {
+      source: "stock", session_id: "stock-round", symbol: "600487.SH", periods: ["5min"],
+    }],
+  ]);
+  assert.deepEqual(result.job, job);
+});
+
+test("盲测补充保留场次不存在的提示", async ({ mock }) => {
+  mock.method(globalThis, "fetch", async () => Response.json({ detail: "未找到该盲测场次" }, { status: 404 }));
+  await assert.rejects(requestDataImport(new AbortController().signal, {
+    type: "replay-supplement", source: "blind", session_id: "missing", periods: ["weekly"],
+  }), /未找到该盲测场次/);
+});

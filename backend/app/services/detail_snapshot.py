@@ -179,7 +179,7 @@ class DetailSnapshotCache:
                     self._source = source
                 snapshot = self._memory.get(normalized_symbol)
                 if snapshot is not None:
-                    self._check_source(source)
+                    # 内存命中已用刚读出的版本确认，磁盘读取和构建仍须事后校验。
                     self._memory.move_to_end(normalized_symbol)
                     metadata = self._path(f"{normalized_symbol}.meta.json")
                     if metadata.is_file():

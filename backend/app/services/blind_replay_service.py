@@ -6,7 +6,7 @@ import re
 import sqlite3
 from bisect import bisect_left
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -16,14 +16,14 @@ from typing import Any, Literal
 
 import duckdb
 
-from app.core.config import blind_replay_data_path, market_data_path, market_library_scope
+from app.core.config import blind_replay_data_path, default_market_library_scope, market_data_path, market_library_scope
 from app.services.detail_service import DetailDataUnavailableError, _instrument_names, get_detail_snapshot
 from app.services.detail_snapshot import DetailSnapshot
 from app.services.market_source import connect_daily, daily_source
 from app.services.replay_conditions import ConditionalOrderTerms
 from app.services.replay_service import (
-    Action, Phase, ReplayConflictError, ReplayNotFoundError, ReplayService, ReplayState,
-    _apply_action, _build_report, _finish, _new_replay_state, _order_records, _require_market_library,
+    Action, Phase, ReplayConflictError, ReplayNotFoundError, ReplayService, ReplayState, ReplayStorageUnavailableError,
+    _apply_action, _build_report, _check_market_library, _finish, _new_replay_state, _order_records, _require_market_library,
     _response, _save, _session_snapshot, _uses_market_library,
 )
 from app.services.replay_timeline import ReplayPeriod
@@ -36,6 +36,46 @@ PERIOD_LENGTHS: dict[BlindPeriod, int | None] = {
 _DAY_KEY_BASE = 1_000_000_000
 EXTENSION_DAYS = 21
 _DATE_FIELDS = {"date", "start_date", "end_date", "timestamp", "start", "end", "submitted_at", "closed_at", "as_of"}
+_BLIND_REPLAY_SCHEMA_VERSION = 2
+_BLIND_REPLAY_SCHEMA_STATEMENTS = (
+    """
+    CREATE TABLE IF NOT EXISTS blind_replay_settings (
+        id TEXT PRIMARY KEY REFERENCES replay_sessions(id),
+        period TEXT NOT NULL,
+        first_index INTEGER NOT NULL,
+        dates TEXT NOT NULL,
+        revealed INTEGER NOT NULL DEFAULT 0
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS blind_replay_rules (
+        id TEXT PRIMARY KEY REFERENCES blind_replay_settings(id),
+        allow_extension INTEGER NOT NULL,
+        sell_on_finish INTEGER NOT NULL,
+        show_real_dates INTEGER NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS training_account_notes (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES blind_replay_settings(id),
+        period TEXT NOT NULL,
+        date TEXT NOT NULL,
+        order_index INTEGER,
+        tag TEXT NOT NULL,
+        text TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS training_account_summaries (
+        session_id TEXT PRIMARY KEY REFERENCES blind_replay_settings(id) ON DELETE CASCADE,
+        revision INTEGER NOT NULL,
+        source_key TEXT NOT NULL,
+        statistics TEXT NOT NULL,
+        trend TEXT NOT NULL
+    )
+    """,
+)
 
 
 @lru_cache(maxsize=1)
@@ -164,54 +204,71 @@ class BlindCalendar:
 class BlindReplayService:
     def __init__(self) -> None:
         self._replay = ReplayService(blind_replay_data_path)
+        self._initialized_path: Path | None = None
+
+    def initialize_storage(self) -> None:
+        """启动时同时迁移基础盲测表和训练账户附加表。"""
+        path = self._replay._path_provider().resolve()
+        self._replay.initialize_storage()
+        try:
+            with closing(sqlite3.connect(path, timeout=5.0)) as connection, connection:
+                connection.execute("PRAGMA foreign_keys = ON")
+                version = connection.execute("PRAGMA user_version").fetchone()[0]
+                if version < _BLIND_REPLAY_SCHEMA_VERSION:
+                    connection.execute("BEGIN IMMEDIATE")
+                    try:
+                        for statement in _BLIND_REPLAY_SCHEMA_STATEMENTS:
+                            connection.execute(statement)
+                        connection.execute(f"PRAGMA user_version = {_BLIND_REPLAY_SCHEMA_VERSION}")
+                    except Exception:
+                        connection.rollback()
+                        raise
+                    else:
+                        connection.commit()
+            self._initialized_path = path
+        except (OSError, sqlite3.Error) as exc:
+            raise ReplayStorageUnavailableError("无法初始化匿名盲测记录，请检查本地数据目录。") from exc
 
     @contextmanager
     def _connect(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
+        if write:
+            path = self._replay._path_provider().resolve()
+            if self._initialized_path != path or not path.is_file():
+                self.initialize_storage()
         with self._replay._connect(write=write) as connection:
-            connection.execute("""
-                CREATE TABLE IF NOT EXISTS blind_replay_settings (
-                    id TEXT PRIMARY KEY REFERENCES replay_sessions(id),
-                    period TEXT NOT NULL,
-                    first_index INTEGER NOT NULL,
-                    dates TEXT NOT NULL,
-                    revealed INTEGER NOT NULL DEFAULT 0
-                )
-            """)
-            connection.execute("""
-                CREATE TABLE IF NOT EXISTS blind_replay_rules (
-                    id TEXT PRIMARY KEY REFERENCES blind_replay_settings(id),
-                    allow_extension INTEGER NOT NULL,
-                    sell_on_finish INTEGER NOT NULL,
-                    show_real_dates INTEGER NOT NULL
-                )
-            """)
-            connection.execute("""
-                CREATE TABLE IF NOT EXISTS training_account_notes (
-                    id TEXT PRIMARY KEY,
-                    session_id TEXT NOT NULL REFERENCES blind_replay_settings(id),
-                    period TEXT NOT NULL,
-                    date TEXT NOT NULL,
-                    order_index INTEGER,
-                    tag TEXT NOT NULL,
-                    text TEXT NOT NULL
-                )
-            """)
             yield connection
 
     @staticmethod
     def _rounds(
-        connection: sqlite3.Connection, session_id: str | None = None,
+        connection: sqlite3.Connection, session_id: str | None = None, *, active_library: str | None = None,
+        ended_ids: list[str] | None = None,
     ) -> Iterator[tuple[ReplayState, BlindCalendar]]:
-        query = """SELECT state, period, first_index, dates, revealed,
-                          allow_extension, sell_on_finish, show_real_dates
-                   FROM replay_sessions JOIN blind_replay_settings USING (id)
-                   LEFT JOIN blind_replay_rules USING (id)"""
+        sessions = "replay_sessions"
+        filters = ""
         arguments = ()
+        ordering = " ORDER BY replay_sessions.rowid DESC"
         if session_id is not None:
-            query += " WHERE id = ?"
+            filters = " WHERE replay_sessions.id = ?"
             arguments = (session_id,)
+        elif ended_ids is not None:
+            placeholders = ", ".join("?" for _ in ended_ids)
+            filters = f" WHERE replay_sessions.id IN ({placeholders}) AND replay_sessions.status <> 'active'"
+            arguments = tuple(ended_ids)
+            ordering = ""
+        elif active_library is not None:
+            filters = """ WHERE replay_sessions.status = 'active'
+                          AND COALESCE(json_extract(state, '$.market_library'), '') IN (?, ?)"""
+            legacy_library = "" if active_library == default_market_library_scope() else active_library
+            arguments = (active_library, legacy_library)
+            # 若旧记录里有多条活动场次，沿用列表最终返回最早记录的行为。
+            ordering = " ORDER BY replay_sessions.rowid LIMIT 1"
+        query = f"""SELECT state, period, first_index, dates, revealed,
+                           allow_extension, sell_on_finish, show_real_dates
+                    FROM {sessions} JOIN blind_replay_settings USING (id)
+                    LEFT JOIN blind_replay_rules USING (id)
+                    {filters}{ordering}"""
         for state, period, first, dates, revealed, allow_extension, sell_on_finish, show_real_dates in connection.execute(
-            query + " ORDER BY replay_sessions.rowid DESC", arguments,
+            query, arguments,
         ):
             yield ReplayState.deserialize(state), BlindCalendar(
                 period, first, tuple(json.loads(dates)), bool(revealed),
@@ -273,6 +330,24 @@ class BlindReplayService:
                 else:
                     history.append(self._public(calendar, state, _response(connection, state)))
         return {"active": active, "history": history}
+
+    def active_session(self) -> dict[str, Any] | None:
+        scope = market_library_scope()
+        if scope is None:
+            return None
+        with self._connect() as connection:
+            active = next(self._rounds(connection, active_library=scope), None)
+            if active is None:
+                return None
+            state, calendar = active
+            return self._public(calendar, state, _response(connection, state))
+
+    def get_session(self, session_id: str) -> dict[str, Any]:
+        with self._connect() as connection:
+            state, calendar = self._load(connection, session_id)
+            if state.status == "active":
+                _check_market_library(state)
+            return self._public(calendar, state, _response(connection, state))
 
     def delete_session(self, session_id: str, revision: int) -> None:
         with self._connect(write=True) as connection:
@@ -378,6 +453,11 @@ class BlindReplayService:
     def _context(self, session_id: str) -> tuple[ReplayState, BlindCalendar]:
         with self._connect() as connection:
             return self._load(connection, session_id)
+
+    def supplement_symbol(self, session_id: str) -> str:
+        state, _ = self._context(session_id)
+        _check_market_library(state)
+        return state.symbol
 
     def drawing_calendar(self, session_id: str, revision: int) -> dict[str, Any]:
         state, calendar = self._context(session_id)

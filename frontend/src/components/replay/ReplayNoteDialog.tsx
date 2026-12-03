@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { ReplayPeriod } from "../../app/replayApi";
 import { formatReplayTimestamp } from "../../app/replayTime";
 import { createTrainingNote } from "../../app/trainingAccountApi";
-import { periodLabel } from "../detail/useDetailChartPanel";
+import { periodLabel } from "../detail/chartPanelState";
 import { ReplayDialog } from "./ReplayControls";
 
 export type ReplayNoteDraft = { period: ReplayPeriod; date: string; order_index: number | null };

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DailyBar } from "../../app/detailApi";
-import { fetchReplayBars, readCachedReplayBars, type ReplayPeriod, type ReplayPhase, type ReplaySession } from "../../app/replayApi";
+import { fetchReplayBars, readCachedReplayBars, replayChartCutoff, type ReplayPeriod, type ReplayPhase, type ReplaySession } from "../../app/replayApi";
 import type { ReplayResponseCache } from "../../app/replayResponseCache";
 import {
   DEFAULT_BAR_SPACING, focusViewport, frameViewport, MAX_BAR_SPACING, panViewport, resolveViewport, zoomViewport,
@@ -67,7 +67,7 @@ export function useReplayHistory(
 ) {
   const { symbol, id, date, phase, bar, revealed_bars, timestamp, chart_updates, price } = session;
   const calendarPeriod = period === "weekly" || period === "monthly";
-  const currentTime = timestamp ?? `${date}T${phase === "ready" ? "00:00:00" : phase === "open" ? "09:30:00" : "15:00:00"}`;
+  const { through: currentTime } = replayChartCutoff(session);
   const anchorTime = anchorDate && (period === "daily" || calendarPeriod ? `${anchorDate}T15:00:00` : anchorDate);
   const historical = Boolean(anchorTime && anchorTime < currentTime);
   const through = anchorTime && historical ? anchorTime : currentTime;
@@ -125,8 +125,11 @@ export function useReplayHistory(
     // 日线和分钟线优先使用推进增量，周月线由服务端按当前时点重算。
     const requestCutoff = calendarCutoff ?? cutoffRef.current;
     setLoading(!readCachedReplayBars(symbol, id, period, { ...requestCutoff, cache }));
-    void fetchReplayBars(symbol, id, period, { ...requestCutoff, cache, signal: request.signal })
-      .then((result) => {
+    void Promise.resolve()
+      .then(async () => {
+        // 首次挂载被清理时无需启动网络请求。
+        if (request.signal.aborted) return;
+        const result = await fetchReplayBars(symbol, id, period, { ...requestCutoff, cache, signal: request.signal });
         if (request.signal.aborted) return;
         const replacesData = dataRevision !== loadedDataRevision.current;
         loadedDataRevision.current = dataRevision;
@@ -281,6 +284,7 @@ export function useReplayHistory(
 
   return {
     rows, dates, closedRows, lastClosedDate, forming, opening, cutoff, range, viewport, plotWidth, setPlotWidth, setMinimumSpacing,
+    hasInitialPage: snapshotSlot !== undefined && loadedDataRevision.current === dataRevision,
     loading, loadingEarlier, viewLocked, toggleViewLock,
     error: error?.message ?? null,
     retry: () => {

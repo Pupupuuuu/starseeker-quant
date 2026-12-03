@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import DataSupplementButton from "../components/DataSupplementButton";
 import ReplayChartWorkspace from "../components/replay/ReplayChartWorkspace";
 import { ReplayControls, ReplayHeaderPlayback, ReplayRewindButton, type ReplaySessionDialog } from "../components/replay/ReplayControls";
 import ReplayHeading from "../components/replay/ReplayHeading";
@@ -15,11 +16,12 @@ type StockReplayPageProps = {
 };
 
 export default function StockReplayPage({ symbol, name, onReturnToDetail, autoResume = false, dataRevision }: StockReplayPageProps) {
-  const replay = useReplaySession(symbol, { initialModalOpen: !autoResume });
+  const replay = useReplaySession(symbol, { initialModalOpen: !autoResume, dataRevision });
   const { session, open } = replay;
   const [dialog, setDialog] = useState<ReplaySessionDialog | null>(null);
   const [statisticsVisible, setStatisticsVisible] = useState(true);
   const busy = Boolean(replay.pending);
+  const canPauseToSupplement = replay.playing && replay.pending === "advance";
   const timestamp = session?.timestamp ?? (session && `${session.date}T${session.phase === "open" ? "09:30" : "15:00"}:00`);
 
   useEffect(() => {
@@ -48,6 +50,9 @@ export default function StockReplayPage({ symbol, name, onReturnToDetail, autoRe
           {session && (
             <>
               <ReplayRewindButton replay={replay} />
+              <DataSupplementButton key={session.id} className="detail-tool-button"
+                disabled={busy && !canPauseToSupplement} onOpen={replay.pause}
+                targetLabel={session.symbol} target={{ type: "replay-supplement", source: "stock", session_id: session.id, symbol }} />
               <button className="detail-tool-button" type="button" disabled={busy} aria-haspopup="dialog"
                 onClick={() => showDialog("orders")}>交易记录</button>
               {session.status === "active" ? (
@@ -65,8 +70,10 @@ export default function StockReplayPage({ symbol, name, onReturnToDetail, autoRe
         <ReplaySessionLayout sidebarVisible={statisticsVisible}
           chart={<ReplayChartWorkspace key={session.id} session={session}
             loadVersion={replay.loadVersion} dataRevision={dataRevision} onPeriodChange={replay.setFocusedPeriod}
+            prefetchEnabled={!busy && !replay.playing && !dialog}
             statisticsVisible={statisticsVisible} onToggleStatistics={() => setStatisticsVisible((visible) => !visible)} />}>
-          <ReplayControls replay={replay} name={name} dialog={dialog} onDialogChange={setDialog} />
+          <ReplayControls replay={replay} name={name} dialog={dialog} onDialogChange={setDialog}
+            statisticsVisible={statisticsVisible} />
         </ReplaySessionLayout>
       ) : (
         <div className="stock-replay-body">

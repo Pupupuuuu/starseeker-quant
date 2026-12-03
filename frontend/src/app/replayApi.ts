@@ -227,12 +227,17 @@ async function requestSession(symbol: string, path: string, fallback: string, in
 }
 
 export async function fetchReplayState(symbol: string, signal?: AbortSignal) {
-  const state = await requestReplay<ReplayState>(replayPath(symbol), "盲测记录读取失败", { signal });
-  if (symbol !== BLIND_REPLAY_SOURCE) return state;
-  return {
-    active: state.active && { ...state.active, symbol },
-    history: state.history.map((session) => ({ ...session, symbol })),
-  };
+  if (symbol === BLIND_REPLAY_SOURCE) {
+    const { active } = await requestReplay<Pick<ReplayState, "active">>(
+      `${replayPath(symbol)}/active`, "盲测记录读取失败", { signal },
+    );
+    return { active: active && { ...active, symbol }, history: [] };
+  }
+  return requestReplay<ReplayState>(replayPath(symbol), "盲测记录读取失败", { signal });
+}
+
+export function fetchBlindReplaySession(id: string, signal?: AbortSignal) {
+  return requestSession(BLIND_REPLAY_SOURCE, replayPath(BLIND_REPLAY_SOURCE, id), "该盲测场次已无法打开。", { signal });
 }
 
 export function fetchReplayReport(symbol: string, id: string, revision: number, signal: AbortSignal) {
@@ -301,6 +306,12 @@ type ReplayChartQuery = {
 };
 
 type ReplayBarsQuery = ReplayChartQuery & { before?: string; limit?: number };
+
+export function replayChartCutoff({ timestamp, date, phase }: Pick<ReplaySession, "timestamp" | "date" | "phase">) {
+  const through = timestamp ?? `${date}T${phase === "ready" ? "00:00:00" : phase === "open" ? "09:30:00" : "15:00:00"}`;
+  return { through, throughPhase: phase };
+}
+
 type ReplayTimeSharing = Omit<TimeSharingResponse, "symbol"> & {
   timestamp: string;
   phase: "open" | "close";
@@ -321,9 +332,16 @@ export function readCachedReplayBars(symbol: string, id: string, interval: Repla
 }
 
 export function fetchReplayBars(symbol: string, id: string, interval: ReplayPeriod, query: ReplayBarsQuery = {}) {
-  return requestReplay<ReplayBars>(
-    replayBarsPath(symbol, id, interval, query), "盲测 K 线读取失败", { signal: query.signal }, query.cache,
-  );
+  const path = replayBarsPath(symbol, id, interval, query);
+  return query.cache?.joinPrefetch<ReplayBars>(path, query.signal)
+    ?? requestReplay<ReplayBars>(path, "盲测 K 线读取失败", { signal: query.signal }, query.cache);
+}
+
+export function prefetchReplayBars(symbol: string, id: string, interval: ReplayPeriod, query: {
+  through: string; throughPhase: ReplayPhase; signal: AbortSignal; cache: ReplayResponseCache;
+}) {
+  const path = replayBarsPath(symbol, id, interval, query);
+  return query.cache.prefetch(path, query.signal, (signal) => requestReplay<ReplayBars>(path, "盲测 K 线读取失败", { signal }));
 }
 
 function timeSharingCacheKey(symbol: string, id: string, days: number) {

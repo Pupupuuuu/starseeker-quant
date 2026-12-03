@@ -1,5 +1,5 @@
-import { DATA_IMPORT_PERIOD_LABELS, type DataImportJob, type FolderImportJob,
-  type ImportReport, type SymbolImportJob } from "../app/dataImportApi";
+import { DATA_IMPORT_PERIOD_LABELS, isSupplementJob, type DataImportJob, type FolderImportJob,
+  type ImportReport, type SupplementJob } from "../app/dataImportApi";
 
 const countFormat = new Intl.NumberFormat("zh-CN");
 const countColumns = [
@@ -20,27 +20,28 @@ function reportColumns(reports: readonly ImportReport[]) {
 }
 
 export function importJobLabel(job: DataImportJob) {
-  return job.kind === "symbol" ? `${job.symbol} 数据补充` : `${DATA_IMPORT_PERIOD_LABELS[job.period]}导入`;
+  if (isSupplementJob(job)) return job.symbol ? `${job.symbol} 数据补充` : "盲测数据补充";
+  return `${DATA_IMPORT_PERIOD_LABELS[job.period]}导入`;
 }
 
 function importJobProgress(job: DataImportJob) {
   // 按标的任务每处理完一个周期更新一次，周期报告内保留各自的文件数。
-  const unit = job.kind === "symbol" ? "周期" : "文件";
+  const unit = isSupplementJob(job) ? "周期" : "文件";
   return `${countFormat.format(job.files_done)} / ${countFormat.format(job.files_total)} 个${unit}`;
 }
 
-export function DataImportProgress({ job }: { job: DataImportJob }) {
+export function DataImportProgress({ job, label = importJobLabel(job) }: { job: DataImportJob; label?: string }) {
   return (
     <div className="data-import-status">
       <div className="data-import-status-line">
-        <strong>{importJobLabel(job)}中</strong>
+        <strong>{label}中</strong>
         <span role="status">{job.files_total > 0
           ? importJobProgress(job)
           : "正在扫描 CSV 文件…"}</span>
       </div>
-      <progress aria-label={`${importJobLabel(job)}进度`}
+      <progress aria-label={`${label}进度`}
         max={job.files_total || undefined} value={job.files_total ? job.files_done : undefined} />
-      {job.kind === "symbol" && <p className="data-import-report-summary">
+      {isSupplementJob(job) && <p className="data-import-report-summary">
         {job.periods.map((period) => DATA_IMPORT_PERIOD_LABELS[period]).join("、")}
       </p>}
     </div>
@@ -87,13 +88,13 @@ function ReportCounts({ report, failed, dailyDate }: { report: ImportReport; fai
   );
 }
 
-function SymbolImportResult({ job }: { job: SymbolImportJob }) {
+function SupplementResult({ job, targetLabel }: { job: SupplementJob; targetLabel: string }) {
   const issues = job.results.filter((result) => result.error || result.errors.length > 0);
   const columns = reportColumns(job.results);
   return (
     <>
       <p className="data-import-report-summary">
-        {job.symbol} · {countFormat.format(job.files_done)} 个周期
+        {targetLabel} · {countFormat.format(job.files_done)} 个周期
       </p>
       <div className="data-import-result-table">
         <table aria-label="各周期补充结果">
@@ -144,8 +145,8 @@ function SymbolImportResult({ job }: { job: SymbolImportJob }) {
   );
 }
 
-export function DataImportResult({ job }: { job: DataImportJob }) {
-  if (job.kind === "symbol") return <SymbolImportResult job={job} />;
+export function DataImportResult({ job, targetLabel }: { job: DataImportJob; targetLabel?: string }) {
+  if (isSupplementJob(job)) return <SupplementResult job={job} targetLabel={targetLabel ?? job.symbol ?? "匿名标的"} />;
   return (
     <>
       <p className="data-import-report-summary">

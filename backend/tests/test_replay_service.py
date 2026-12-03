@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from app.api.replay import (
     ReplayAction, ReplayConditionalOrder, ReplayStart, apply_action, list_sessions, order_quantities, replay_report,
-    start_session, visible_bars, visible_daily,
+    service as replay_service, start_session, visible_bars, visible_daily,
     visible_moving_averages, visible_range_statistics,
 )
 from app.core.config import market_database_path
@@ -42,6 +42,7 @@ class ReplayServiceTest(unittest.TestCase):
         })
         environment.start()
         self.addCleanup(environment.stop)
+        replay_service.initialize_storage()
         self.snapshot = _snapshot(self.symbol, "one", [
             {"date": "2020-01-02", "open": 9.0, "high": 10.0, "low": 9.0, "close": 10.0,
              "volume_shares": 100.0, "amount_cny": 900.0},
@@ -178,7 +179,7 @@ class ReplayServiceTest(unittest.TestCase):
     def test_daily_condition_estimate_keeps_manual_close_decision_and_reports_both_fills(self) -> None:
         rows = [*self.snapshot.rows[:-1], {**self.snapshot.rows[-1], "open": 10, "high": 10.4, "low": 9.2, "close": 9.2}]
         self.snapshot = _snapshot(self.symbol, "one", rows)
-        with patch.object(replay_market, "version", return_value=None):
+        with patch.object(replay_market, "versions", return_value={}):
             opening = self._action(self._start(self.start_day), "advance", interval="daily")
             bought = self._action(opening, "buy", shares=200, interval="daily")
             terms = {"activation_price": "10.35", "pullback": "0.10", "shares": 100, "validity": "next_day"}
@@ -247,7 +248,7 @@ class ReplayServiceTest(unittest.TestCase):
         self.assertEqual(undone["conditional_orders"][0]["status"], "cancelled")
 
     def test_empty_account_can_buy_on_rebound_today_and_retains_t_plus_one(self) -> None:
-        with patch.object(replay_market, "version", return_value=None):
+        with patch.object(replay_market, "versions", return_value={}):
             open_ = self._action(self._start(self.start_day), "advance", interval="daily")
             queued = self._action(open_, "set_condition", interval="daily", condition={
                 "side": "buy", "activation_price": "11.25", "pullback": "0.50", "shares": 100, "validity": "today",
@@ -269,7 +270,7 @@ class ReplayServiceTest(unittest.TestCase):
             self.assertEqual(after["sellable_shares"], 100)
 
     def test_rewind_supports_a_saved_session_without_day_checkpoints(self) -> None:
-        with patch.object(replay_market, "version", return_value=None):
+        with patch.object(replay_market, "versions", return_value={}):
             opening = self._action(self._start(self.start_day), "advance")
             bought = self._action(opening, "buy", shares=100)
             close = self._action(bought, "advance")
@@ -290,7 +291,7 @@ class ReplayServiceTest(unittest.TestCase):
     def test_fixed_orders_buy_low_and_sell_high_after_a_lower_open(self) -> None:
         last = {**self.snapshot.rows[-1], "open": 9, "high": 10.1, "low": 8.4, "close": 9.5}
         self.snapshot = _snapshot(self.symbol, "one", [*self.snapshot.rows[:-1], last])
-        with patch.object(replay_market, "version", return_value=None):
+        with patch.object(replay_market, "versions", return_value={}):
             opening = self._action(self._start(self.start_day), "advance", interval="daily")
             bought = self._action(opening, "buy", shares=200, interval="daily")
             closing = self._action(bought, "advance", interval="daily")
@@ -313,7 +314,7 @@ class ReplayServiceTest(unittest.TestCase):
         last = {**self.snapshot.rows[-1], "open": 10, "high": 10.5, "low": 9.5, "close": 10}
         self.snapshot = _snapshot(self.symbol, "one", [*self.snapshot.rows[:-1], last])
         combinations = [("buy", "up", 10.2), ("buy", "down", 9.8), ("sell", "up", 10.2), ("sell", "down", 9.8)]
-        with patch.object(replay_market, "version", return_value=None):
+        with patch.object(replay_market, "versions", return_value={}):
             opening = self._action(self._start(self.start_day), "advance", interval="daily")
             session = self._action(opening, "buy", shares=200, interval="daily")
             for side, direction, trigger in combinations:
@@ -331,7 +332,7 @@ class ReplayServiceTest(unittest.TestCase):
     def test_fixed_order_at_opening_price_requires_a_later_touch(self) -> None:
         last = {**self.snapshot.rows[-1], "open": 10, "high": 10.2, "low": 9.6, "close": 9.8}
         self.snapshot = _snapshot(self.symbol, "one", [*self.snapshot.rows[:-1], last])
-        with patch.object(replay_market, "version", return_value=None):
+        with patch.object(replay_market, "versions", return_value={}):
             opening = self._action(self._start(self.start_day), "advance", interval="daily")
             bought = self._action(opening, "buy", shares=200, interval="daily")
             next_open = self._action(bought, "advance", steps=2, interval="daily")
@@ -348,7 +349,7 @@ class ReplayServiceTest(unittest.TestCase):
         first = {**self.snapshot.rows[1], "open": 10, "high": 10.1, "low": 9.9, "close": 10}
         last = {**self.snapshot.rows[-1], "open": 10.5, "high": 10.6, "low": 10.5, "close": 10.6}
         self.snapshot = _snapshot(self.symbol, "one", [self.snapshot.rows[0], first, last])
-        with patch.object(replay_market, "version", return_value=None):
+        with patch.object(replay_market, "versions", return_value={}):
             opening = self._action(self._start(self.start_day), "advance", interval="daily")
             bought = self._action(opening, "buy", shares=100, interval="daily")
             terms = {"kind": "fixed", "reference_price": "10", "shares": 100, "validity": "next_day"}
@@ -372,7 +373,7 @@ class ReplayServiceTest(unittest.TestCase):
     def test_fixed_offset_needs_ordered_touches_on_both_sides_and_directions(self) -> None:
         previous_day, submission_day, first_day = self.snapshot.rows
         for direction, wrong_side, trigger, gap in (("up", 9.8, 10.2, 10.5), ("down", 10.3, 9.8, 9.5)):
-            with self.subTest(direction=direction), patch.object(replay_market, "version", return_value=None):
+            with self.subTest(direction=direction), patch.object(replay_market, "versions", return_value={}):
                 dates = [first_day["date"], "2020-01-07", "2020-01-08", "2020-01-09", "2020-01-10"]
                 rows = [
                     {**first_day, "date": date, **dict.fromkeys(("open", "high", "low", "close"), price)}
@@ -408,7 +409,7 @@ class ReplayServiceTest(unittest.TestCase):
     def test_legacy_fixed_observation_requires_a_confirmed_touch_after_resume(self) -> None:
         last = {**self.snapshot.rows[-1], "open": 7.25, "high": 7.25, "low": 7, "close": 7.05}
         self.snapshot = _snapshot(self.symbol, "one", [*self.snapshot.rows[:-1], last])
-        with patch.object(replay_market, "version", return_value=None):
+        with patch.object(replay_market, "versions", return_value={}):
             opening = self._action(self._start(self.start_day), "advance", interval="daily")
             bought = self._action(opening, "buy", shares=100, interval="daily")
             queued = self._action(bought, "set_condition", condition={
@@ -437,7 +438,7 @@ class ReplayServiceTest(unittest.TestCase):
         second = {**self.snapshot.rows[2], "open": 25.31, "high": 26.60, "low": 25.31, "close": 25.87}
         third = {**second, "date": "2020-01-07", "open": 25.87, "low": 24.60, "close": 25.20}
         self.snapshot = _snapshot(self.symbol, "one", [self.snapshot.rows[0], first, second, third])
-        with patch.object(replay_market, "version", return_value=None):
+        with patch.object(replay_market, "versions", return_value={}):
             opening = self._action(self._start(self.start_day), "advance", interval="daily")
             bought = self._action(opening, "buy", shares=200, interval="daily")
             closing = self._action(bought, "advance", interval="daily")
@@ -459,7 +460,7 @@ class ReplayServiceTest(unittest.TestCase):
         first = {**self.snapshot.rows[1], "open": 6.66, "high": 7.11, "low": 6.61, "close": 7.02}
         last = {**self.snapshot.rows[2], "open": 7.05, "high": 7.05, "low": 6.70, "close": 6.71}
         self.snapshot = _snapshot(self.symbol, "one", [self.snapshot.rows[0], first, last])
-        with patch.object(replay_market, "version", return_value=None):
+        with patch.object(replay_market, "versions", return_value={}):
             opening = self._action(self._start(self.start_day), "advance", interval="daily")
             bought = self._action(opening, "buy", shares=100, interval="daily")
             closing = self._action(bought, "advance", interval="daily")
@@ -477,7 +478,7 @@ class ReplayServiceTest(unittest.TestCase):
 
     def test_fixed_offset_first_observation_uses_open_or_close_to_confirm_sequence(self) -> None:
         for open_price, close, confirms_sequence in ((7.05, 7.27, False), (7.05, 7.20, True), (7.35, 7.27, True)):
-            with self.subTest(open=open_price, close=close), patch.object(replay_market, "version", return_value=None):
+            with self.subTest(open=open_price, close=close), patch.object(replay_market, "versions", return_value={}):
                 first = {**self.snapshot.rows[1], "open": 7, "high": 7.1, "low": 6.9, "close": 7.02}
                 second = {**self.snapshot.rows[2], "open": open_price, "high": 7.35, "low": 7, "close": close}
                 third = {**second, "date": "2020-01-07", "open": 7.25}
@@ -518,7 +519,7 @@ class ReplayServiceTest(unittest.TestCase):
             ("down", (6.80, 6.85, 6.70, 6.80), (6.50, 6.65, 6.47, 6.56), "peak", 6.65, 6.64),
         )
         for direction, gap, movement, extreme, extreme_price, trigger in cases:
-            with self.subTest(direction=direction), patch.object(replay_market, "version", return_value=None):
+            with self.subTest(direction=direction), patch.object(replay_market, "versions", return_value={}):
                 ohlc = ("open", "high", "low", "close")
                 gap_day = {**first, **dict(zip(ohlc, gap, strict=True))}
                 trigger_day = {**first, "date": "2020-01-07", **dict(zip(ohlc, movement, strict=True))}
@@ -547,7 +548,7 @@ class ReplayServiceTest(unittest.TestCase):
         history, submission, first = self.snapshot.rows
         cases = ((6.50, 6.65, 6.65, 6.65, None), (6.70, 6.90, 6.56, 6.60, 6.59))
         for open_price, high, close, peak, expected_fill in cases:
-            with self.subTest(open=open_price, close=close), patch.object(replay_market, "version", return_value=None):
+            with self.subTest(open=open_price, close=close), patch.object(replay_market, "versions", return_value={}):
                 row = {**first, "open": open_price, "high": high, "low": 6.47, "close": close}
                 self.snapshot = _snapshot(self.symbol, "one", [history, submission, row])
                 active = list_sessions(self.symbol)["active"]
@@ -572,7 +573,7 @@ class ReplayServiceTest(unittest.TestCase):
         second = {**self.snapshot.rows[2], "open": 3.78, "high": 3.84, "low": 3.75, "close": 3.84}
         third = {**second, "date": "2020-01-07", "open": 3.77}
         self.snapshot = _snapshot(self.symbol, "one", [self.snapshot.rows[0], first, second, third])
-        with patch.object(replay_market, "version", return_value=None):
+        with patch.object(replay_market, "versions", return_value={}):
             opening = self._action(self._start(self.start_day), "advance", interval="daily")
             bought = self._action(opening, "buy", shares=200, interval="daily")
             closing = self._action(bought, "advance", interval="daily")
@@ -614,7 +615,7 @@ class ReplayServiceTest(unittest.TestCase):
             minutes = minute_rows if row["date"] == trade_day else []
             return ReplayMarketDay(row, minutes, day_events(row, minutes))
 
-        with patch.object(replay_market, "day", side_effect=market_day), patch.object(replay_market, "version", return_value=None):
+        with patch.object(replay_market, "day", side_effect=market_day), patch.object(replay_market, "versions", return_value={}):
             opening = self._action(self._start(self.start_day), "advance", interval="daily")
             bought = self._action(opening, "buy", shares=200, interval="daily")
             terms = {"kind": "fixed", "shares": 100, "validity": "next_day"}
@@ -651,7 +652,7 @@ class ReplayServiceTest(unittest.TestCase):
             minutes = minute_rows if row["date"] == trade_day else []
             return ReplayMarketDay(row, minutes, day_events(row, minutes))
 
-        with patch.object(replay_market, "day", side_effect=market_day), patch.object(replay_market, "version", return_value=None):
+        with patch.object(replay_market, "day", side_effect=market_day), patch.object(replay_market, "versions", return_value={}):
             opening = self._action(self._start(self.start_day), "advance", interval="daily")
             bought = self._action(opening, "buy", shares=200, interval="daily")
             next_open = self._action(bought, "advance", steps=2, interval="daily")
@@ -709,7 +710,7 @@ class ReplayServiceTest(unittest.TestCase):
 
         with (
             patch.object(replay_market, "day", side_effect=market_day),
-            patch.object(replay_market, "version", return_value=None),
+            patch.object(replay_market, "versions", return_value={}),
             patch.object(replay_market, "history", return_value=([], False)),
         ):
             ready = self._start(self.start_day)

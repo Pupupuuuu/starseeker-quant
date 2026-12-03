@@ -4,12 +4,14 @@ import json
 import random
 import sqlite3
 from bisect import bisect_left, bisect_right
+from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
+from threading import Lock
 from typing import Any, Callable, Literal
 from uuid import uuid4
 
@@ -19,6 +21,7 @@ from app.services.intraday_service import IntradayDataUnavailableError, Intraday
 from app.services.detail_snapshot import DetailSnapshot, _snapshot
 from app.services.intraday_moving_average_service import IntradayMovingAverageService
 from app.services.moving_average_service import MovingAverageService, _parse_periods
+from app.services.replay_chart_projection import CalendarProjection, calendar_projection
 from app.services.replay_clock import ReplayClock, bounded_clock, calendar_decisions
 from app.services.replay_conditions import ConditionalFill, ConditionalOrder, ConditionalOrderTerms
 from app.services.replay_execution import execute_order, order_lot_error, preview_order_quantities
@@ -26,7 +29,7 @@ from app.services.range_statistics_service import RangeStatisticsService
 from app.services.replay_market import ReplayMarketDay, replay_market
 from app.services.replay_report import build_replay_report
 from app.services.replay_timeline import (
-    CALENDAR_PERIODS, MINUTE_PERIODS, PERIODS, MinutePeriod, ReplayEvent, ReplayPeriod, chart_close_timestamp,
+    CALENDAR_PERIODS, MINUTE_PERIODS, PERIODS, CalendarPeriod, MinutePeriod, ReplayEvent, ReplayPeriod, chart_close_timestamp,
     event_key, next_period_delays, trade_bar_date, trading_seconds_between,
 )
 
@@ -40,6 +43,43 @@ Action = Literal["advance", "advance_close", "tick", "finish", "skip", "buy", "s
 _moving_average = MovingAverageService()
 _minute_average = IntradayMovingAverageService()
 _range_statistics = RangeStatisticsService()
+_CHART_PROJECTION_LIMIT = 8
+_REPLAY_SCHEMA_VERSION = 1
+_REPLAY_SCHEMA_STATEMENTS = (
+    """
+    CREATE TABLE IF NOT EXISTS replay_sessions (
+        id TEXT PRIMARY KEY,
+        symbol TEXT NOT NULL,
+        status TEXT NOT NULL,
+        state TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS replay_active_per_symbol_and_library
+        ON replay_sessions(symbol, COALESCE(json_extract(state, '$.market_library'), ''))
+        WHERE status = 'active'
+    """,
+    "DROP INDEX IF EXISTS replay_active_per_symbol",
+    "CREATE INDEX IF NOT EXISTS replay_sessions_by_symbol ON replay_sessions(symbol)",
+    """
+    CREATE TABLE IF NOT EXISTS replay_orders (
+        session_id TEXT NOT NULL REFERENCES replay_sessions(id),
+        trade_date TEXT NOT NULL,
+        phase TEXT NOT NULL,
+        record TEXT NOT NULL,
+        PRIMARY KEY (session_id, trade_date, phase)
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS replay_day_checkpoints (
+        session_id TEXT NOT NULL REFERENCES replay_sessions(id) ON DELETE CASCADE,
+        row_index INTEGER NOT NULL,
+        state TEXT NOT NULL,
+        last_order_rowid INTEGER NOT NULL,
+        PRIMARY KEY (session_id, row_index)
+    )
+    """,
+)
 
 
 class ReplayStorageUnavailableError(RuntimeError):
@@ -140,44 +180,104 @@ class ReplayState:
         return cls(**data)
 
 
+@dataclass(frozen=True)
+class _ChartProjectionKey:
+    storage: Path
+    library: str
+    symbol: str
+    session_id: str
+    revision: int
+    snapshot_version: str
+    clock: ReplayClock
+    minute_versions: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
+class _ChartProjection:
+    snapshot: DetailSnapshot
+    index: int
+    event: ReplayEvent
+    day: ReplayMarketDay
+    clock: ReplayClock
+    _calendars: dict[CalendarPeriod, CalendarProjection] = field(default_factory=dict, init=False, repr=False, compare=False)
+    _calendar_lock: Any = field(default_factory=Lock, init=False, repr=False, compare=False)
+
+    def calendar(self, period: CalendarPeriod, source_version: str | None) -> CalendarProjection:
+        with self._calendar_lock:
+            cached = self._calendars.get(period)
+            if cached is not None and cached.source_version == source_version:
+                return cached
+            latest = calendar_projection(self.snapshot, self.index, self.event, self.day, period, self.clock)
+            if latest.source_version == source_version:
+                self._calendars[period] = latest
+            return latest
+
+
+def _build_chart_projection(state: ReplayState, snapshot: DetailSnapshot, clock: ReplayClock) -> _ChartProjection:
+    limit_key = event_key(clock[0].isoformat(), clock[1])
+    index = bisect_right(snapshot.dates, limit_key[0][:10]) - 1
+    empty_event = ReplayEvent(limit_key[0], clock[1], 0, ())
+    if index < 0:
+        # 首根日线之前没有任何已揭晓记录。
+        day = ReplayMarketDay(snapshot.rows[0], [], [])
+        return _ChartProjection(snapshot, 0, empty_event, day, clock)
+    row = snapshot.rows[index]
+    day = _market_day(state, row)
+    position = bisect_right(day.events, limit_key, key=lambda event: event.key) - 1
+    if position < 0:
+        empty_day = ReplayMarketDay(row, [], [], source_changed=day.source_changed)
+        return _ChartProjection(snapshot, index, empty_event, empty_day, clock)
+    return _ChartProjection(snapshot, index, day.events[position], day, clock)
+
+
 class ReplayService:
     def __init__(self, path_provider: Callable[[], Path] = replay_data_path) -> None:
         self._path_provider = path_provider
+        self._chart_projections: OrderedDict[_ChartProjectionKey, _ChartProjection] = OrderedDict()
+        self._chart_lock = Lock()
+        self._initialized_path: Path | None = None
+
+    def initialize_storage(self) -> None:
+        """启动时迁移存储结构；普通读取路径不得执行 DDL。"""
+        path = self._path_provider().resolve()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with closing(sqlite3.connect(path, timeout=5.0)) as connection:
+                connection.execute("PRAGMA foreign_keys = ON")
+                version = connection.execute("PRAGMA user_version").fetchone()[0]
+                if version < _REPLAY_SCHEMA_VERSION:
+                    connection.execute("BEGIN IMMEDIATE")
+                    try:
+                        for statement in _REPLAY_SCHEMA_STATEMENTS:
+                            connection.execute(statement)
+                        connection.execute(f"PRAGMA user_version = {_REPLAY_SCHEMA_VERSION}")
+                    except Exception:
+                        connection.rollback()
+                        raise
+                    else:
+                        connection.commit()
+            self._initialized_path = path
+        except (OSError, sqlite3.Error) as exc:
+            raise ReplayStorageUnavailableError("无法初始化个股盲测记录，请检查本地数据目录。") from exc
+
+    def _ensure_write_storage(self) -> None:
+        path = self._path_provider().resolve()
+        if self._initialized_path != path or not path.is_file():
+            self.initialize_storage()
 
     @contextmanager
     def _connect(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
-        path = self._path_provider()
+        path = self._path_provider().resolve()
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with closing(sqlite3.connect(path)) as connection, connection:
+            if write:
+                self._ensure_write_storage()
+                connection = sqlite3.connect(path, timeout=5.0)
+            else:
+                if not path.is_file():
+                    raise sqlite3.OperationalError("盲测存储文件不存在")
+                connection = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=5.0)
+            with closing(connection), connection:
                 connection.execute("PRAGMA foreign_keys = ON")
-                connection.executescript("""
-                    CREATE TABLE IF NOT EXISTS replay_sessions (
-                        id TEXT PRIMARY KEY,
-                        symbol TEXT NOT NULL,
-                        status TEXT NOT NULL,
-                        state TEXT NOT NULL
-                    );
-                    CREATE UNIQUE INDEX IF NOT EXISTS replay_active_per_symbol_and_library
-                        ON replay_sessions(symbol, COALESCE(json_extract(state, '$.market_library'), ''))
-                        WHERE status = 'active';
-                    DROP INDEX IF EXISTS replay_active_per_symbol;
-                    CREATE INDEX IF NOT EXISTS replay_sessions_by_symbol ON replay_sessions(symbol);
-                    CREATE TABLE IF NOT EXISTS replay_orders (
-                        session_id TEXT NOT NULL REFERENCES replay_sessions(id),
-                        trade_date TEXT NOT NULL,
-                        phase TEXT NOT NULL,
-                        record TEXT NOT NULL,
-                        PRIMARY KEY (session_id, trade_date, phase)
-                    );
-                    CREATE TABLE IF NOT EXISTS replay_day_checkpoints (
-                        session_id TEXT NOT NULL REFERENCES replay_sessions(id) ON DELETE CASCADE,
-                        row_index INTEGER NOT NULL,
-                        state TEXT NOT NULL,
-                        last_order_rowid INTEGER NOT NULL,
-                        PRIMARY KEY (session_id, row_index)
-                    );
-                """)
                 connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
                 yield connection
         except (OSError, sqlite3.Error) as exc:
@@ -212,6 +312,12 @@ class ReplayService:
                 else:
                     history.append(_response(connection, state))
             return {"active": active, "history": history}
+
+    def supplement_symbol(self, symbol: str, session_id: str) -> str:
+        with self._connect() as connection:
+            state = _load(connection, normalize_symbol(symbol), session_id)
+            _check_market_library(state)
+            return state.symbol
 
     def start(
         self,
@@ -271,12 +377,11 @@ class ReplayService:
         self, symbol: str, session_id: str, *, interval: ReplayPeriod,
         before: str | None, through: str | None, through_phase: Phase | None, limit: int,
     ) -> dict[str, Any]:
-        state, snapshot, index, event, day, clock = self._projection_context(symbol, session_id, through, through_phase)
+        state, context, calendar_version = self._projection_context(symbol, session_id, interval, through, through_phase)
         if interval in CALENDAR_PERIODS:
-            from app.services.replay_chart_projection import calendar_bars
-
-            return calendar_bars(state.symbol, snapshot, index, event, day, interval, before, limit, clock=clock)
-        projection = _project(day, interval, event, state)
+            return context.calendar(interval, calendar_version).bars(before, limit)
+        snapshot, index, day = context.snapshot, context.index, context.day
+        projection = _project(day, interval, context.event, state)
         current_rows = [row for row in projection["rows"] if before is None or row["date"] < before]
         remaining = limit - len(current_rows)
         if remaining <= 0:
@@ -297,14 +402,11 @@ class ReplayService:
         if start > end:
             raise ValueError("开始时间不能晚于结束时间")
         requested_periods = _parse_periods(periods)
-        state, snapshot, index, event, day, clock = self._projection_context(symbol, session_id, through, through_phase)
+        state, context, calendar_version = self._projection_context(symbol, session_id, interval, through, through_phase)
         if interval in CALENDAR_PERIODS:
-            from app.services.replay_chart_projection import calendar_moving_averages
-
-            return calendar_moving_averages(
-                state.symbol, snapshot, index, event, day, interval, start, end, requested_periods, clock=clock,
-            )
-        projection = day.projection(interval, event)
+            return context.calendar(interval, calendar_version).moving_averages(start, end, requested_periods)
+        snapshot, index, day = context.snapshot, context.index, context.day
+        projection = day.projection(interval, context.event)
         forming = projection["forming"]
         if interval == "daily":
             count = index + bool(projection["rows"])
@@ -318,18 +420,15 @@ class ReplayService:
                     if len(previous) >= period - 1 else None for period in requested_periods
                 }})
             return result
-        if interval not in ("1min", "5min") or interval not in state.minute_versions:
-            return _projected_minute_averages(state, interval, day.row["date"], projection, start, end, requested_periods)
-
-        versions = _day_versions(state, day.row["date"])
-        version = replay_market.version(state.symbol, interval, state.minute_versions)
+        version = state.minute_versions.get(interval) if interval in ("1min", "5min") else None
         if version is None:
             return _projected_minute_averages(state, interval, day.row["date"], projection, start, end, requested_periods)
+
         end_time = min(end, projection["rows"][-1]["date"] if projection["rows"] else day.row["date"] + "T00:00:00")
         # 一分钟源的开盘快照仍参与既有均线，图表只显示已收盘 K 线的均线点。
         result = (_minute_average.calculate(state.symbol, interval, start, end_time, periods, version)
                   if start <= end_time else {"rows": [], "previous": None})
-        if interval in versions and forming and start <= forming["date"] <= end:
+        if forming and start <= forming["date"] <= end:
             result["rows"].append({
                 "date": forming["date"],
                 "values": _minute_average.forming_values(
@@ -359,31 +458,38 @@ class ReplayService:
         )
 
     def _projection_context(
-        self, symbol: str, session_id: str, through: str | None, through_phase: Phase | None,
-    ) -> tuple[ReplayState, DetailSnapshot, int, ReplayEvent, ReplayMarketDay, ReplayClock]:
+        self, symbol: str, session_id: str, interval: ReplayPeriod, through: str | None, through_phase: Phase | None,
+    ) -> tuple[ReplayState, _ChartProjection, str | None]:
         normalized = normalize_symbol(symbol)
         with self._connect() as connection:
             state = _load(connection, normalized, session_id)
             snapshot = _session_snapshot(connection, state)
-        # 图表可以读取新导入的数据，成交时钟的源选择独立保存。
-        state.minute_versions = {}
-        state.minute_version_starts = {}
-        _pin_minutes(state)
         clock = bounded_clock(state.replay_clock, through, "open" if through_phase == "open" else "close")
-        limit_key = event_key(clock[0].isoformat(), clock[1])
-        index = bisect_right(snapshot.dates, limit_key[0][:10]) - 1
-        empty_event = ReplayEvent(limit_key[0], clock[1], 0, ())
-        if index < 0:
-            # 首根日线之前没有任何已揭晓记录。
-            day = ReplayMarketDay(snapshot.rows[0], [], [])
-            return state, snapshot, 0, empty_event, day, clock
-        day = _market_day(state, snapshot.rows[index])
-        events = day.events
-        position = bisect_right(events, limit_key, key=lambda event: event.key) - 1
-        if position < 0:
-            day = ReplayMarketDay(snapshot.rows[index], [], [])
-            return state, snapshot, index, empty_event, day, clock
-        return state, snapshot, index, events[position], day, clock
+        calendar_period = interval if interval in CALENDAR_PERIODS else None
+        # 图表检查现行行情版本，成交时钟的源选择仍由场次独立保存。
+        versions = replay_market.versions(state.symbol, MINUTE_PERIODS, calendar_period=calendar_period)
+        calendar_version = versions.pop(calendar_period, None) if calendar_period is not None else None
+        state.minute_versions = versions
+        state.minute_version_starts = {}
+        key = _ChartProjectionKey(
+            self._path_provider(), state.market_library or default_market_library_scope(), state.symbol, state.id,
+            state.revision, snapshot.version, clock, tuple(sorted(versions.items())),
+        )
+        with self._chart_lock:
+            cached = self._chart_projections.get(key)
+            if cached is not None:
+                self._chart_projections.move_to_end(key)
+                return state, cached, calendar_version
+
+        projection = _build_chart_projection(state, snapshot, clock)
+        # 查询中途更换了分钟数据时，本次仍可显示，但不沿用旧版本键。
+        if not projection.day.source_changed:
+            with self._chart_lock:
+                projection = self._chart_projections.setdefault(key, projection)
+                self._chart_projections.move_to_end(key)
+                if len(self._chart_projections) > _CHART_PROJECTION_LIMIT:
+                    self._chart_projections.popitem(last=False)
+        return state, projection, calendar_version
 
     def moving_averages(
         self, symbol: str, session_id: str, *, start: date, end: date, periods: str,
@@ -1211,17 +1317,12 @@ def _projected_minute_averages(
 
 
 def _pin_minutes(state: ReplayState, *, starting: str | None = None) -> bool:
-    added = False
-    for period in MINUTE_PERIODS:
-        if period in state.minute_versions:
-            continue
-        version = replay_market.version(state.symbol, period, state.minute_versions)
-        if version is not None:
-            state.minute_versions[period] = version
-            if starting is not None:
-                state.minute_version_starts[period] = starting
-            added = True
-    return added
+    missing = tuple(period for period in MINUTE_PERIODS if period not in state.minute_versions)
+    versions = replay_market.versions(state.symbol, missing)
+    state.minute_versions.update(versions)
+    if starting is not None:
+        state.minute_version_starts.update(dict.fromkeys(versions, starting))
+    return bool(versions)
 
 
 def _day_versions(state: ReplayState, trade_date: str) -> dict[str, str]:

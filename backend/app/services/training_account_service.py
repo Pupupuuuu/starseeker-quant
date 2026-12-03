@@ -1,18 +1,16 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from bisect import bisect_left
-from collections import OrderedDict
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from decimal import ROUND_HALF_UP
 from math import fsum
-from pathlib import Path
 from statistics import fmean
-from threading import Lock
 from typing import Any
 from uuid import uuid4
 
-from app.core.config import market_data_path
+from app.core.config import market_data_path, market_library_scope
 from app.services.blind_replay_service import BlindCalendar, BlindReplayService
 from app.services.detail_service import DetailDataUnavailableError, DetailSnapshotChangedError, _instrument_names
 from app.services.intraday_service import IntradayDataUnavailableError, IntradaySourceChangedError
@@ -23,47 +21,101 @@ from app.services.replay_service import (
 from app.services.replay_timeline import ReplayPeriod, event_key
 
 
-_REPORT_CACHE_SIZE = 512
+_SUMMARY_FORMAT_VERSION = 1
 _TREND_POINT_LIMIT = 48
-_MarketSource = tuple[Path, int, int] | tuple[Path, str]
-_ReportKey = tuple[str, _MarketSource, str, int]
+
+
+@dataclass
+class _AccountRound:
+    state: ReplayState
+    calendar: BlindCalendar
+    cached: dict[str, Any] | None
+    fills: list[dict[str, Any]]
 
 
 class TrainingAccountService:
     def __init__(self, blind_replay: BlindReplayService | None = None) -> None:
         self._blind = blind_replay if blind_replay is not None else BlindReplayService()
-        self._reports: OrderedDict[_ReportKey, dict[str, Any]] = OrderedDict()
-        self._report_lock = Lock()
 
-    def account(self) -> dict[str, Any]:
+    def account(self, *, include_trends: bool = True) -> dict[str, Any]:
         with self._blind._connect() as connection:
-            _, _, database = connection.execute("PRAGMA database_list").fetchone()
-            rounds = [
-                (state, calendar, [order for order in _order_records(connection, state.id) if order["status"] == "filled"])
-                for state, calendar in self._blind._rounds(connection)
-            ]
-            notes = _read_notes(connection, {state.id: calendar for state, calendar, _ in rounds})
+            source, rounds = self._read_rounds(connection, include_trends=include_trends)
+            notes = _read_notes(connection, {item.state.id: item.calendar for item in rounds})
+        return {"sessions": self._summaries(source, rounds, include_trends=include_trends), "notes": notes}
 
-        # 行情读取和报告重建在 SQLite 事务结束后执行。
-        source = _market_source() if any(
-            state.status != "active" and state.row_index >= calendar.first for state, calendar, _ in rounds
+    def sessions(self, session_ids: list[str]) -> list[dict[str, Any]]:
+        requested = list(dict.fromkeys(session_ids))
+        if not requested:
+            return []
+        with self._blind._connect() as connection:
+            source, rounds = self._read_rounds(connection, include_trends=True, ended_ids=requested)
+        by_id = {item.state.id: item for item in rounds}
+        ordered = [by_id[session_id] for session_id in requested if session_id in by_id]
+        return self._summaries(source, ordered, include_trends=True)
+
+    def _read_rounds(
+        self, connection: sqlite3.Connection, *, include_trends: bool, ended_ids: list[str] | None = None,
+    ) -> tuple[str | None, list[_AccountRound]]:
+        states = list(self._blind._rounds(connection, ended_ids=ended_ids))
+        source = _market_source_key() if any(
+            state.status != "active" and state.row_index >= calendar.first for state, calendar in states
         ) else None
+        rounds = []
+        for state, calendar in states:
+            cached = None
+            if source is not None and state.status != "active":
+                row = connection.execute("""
+                    SELECT statistics, CASE WHEN ? THEN trend END FROM training_account_summaries
+                    WHERE session_id = ? AND revision = ? AND source_key = ?
+                """, (include_trends, state.id, state.revision, source)).fetchone()
+                if row:
+                    cached = {**json.loads(row[0]), "trend": json.loads(row[1]) if include_trends else None}
+            fills = [] if cached is not None else [
+                order for order in _order_records(connection, state.id) if order["status"] == "filled"
+            ]
+            rounds.append(_AccountRound(state, calendar, cached, fills))
+        return source, rounds
+
+    def _summaries(
+        self, source: str | None, rounds: list[_AccountRound], *, include_trends: bool,
+    ) -> list[dict[str, Any]]:
+        # 行情读取和报告重建在 SQLite 事务结束后执行。
         try:
             names = _instrument_names() if rounds else {}
         except DetailDataUnavailableError:
             names = {}
-        sessions = [
-            {
-                **self._session_summary(database, source if index < _REPORT_CACHE_SIZE else None, state, calendar, fills),
+        sessions = []
+        pending = []
+        for item in rounds:
+            state = item.state
+            summary = item.cached
+            if summary is None:
+                summary = self._session_summary(state, item.calendar, item.fills)
+                # 盘中结束的报告依赖当日分钟线；收盘或首个开盘仅依赖固定日线和成交。
+                if source is not None and summary["trend"] is not None and (
+                    state.last_closed_index == state.row_index or state.clock[11:16] == "09:30"
+                ):
+                    stats = {k: v for k, v in summary.items() if k != "trend"}
+                    pending.append((state.revision, source, json.dumps(stats), json.dumps(summary["trend"]),
+                                    state.id, state.revision))
+            sessions.append({
+                **summary, "trend": summary["trend"] if include_trends else None,
                 "identity": {"symbol": state.symbol, "name": names.get(state.symbol)} if state.status != "active" else None,
-            }
-            for index, (state, calendar, fills) in enumerate(rounds)
-        ]
-        return {"sessions": sessions, "notes": notes}
+            })
+        if pending:
+            with self._blind._connect(write=True) as connection:
+                # 读取行情期间场次可能已被删除或更新。只为仍存在的同版记录写入。
+                connection.executemany("""
+                    INSERT INTO training_account_summaries (session_id, revision, source_key, statistics, trend)
+                    SELECT id, ?, ?, ?, ? FROM replay_sessions
+                    WHERE id = ? AND status <> 'active' AND COALESCE(json_extract(state, '$.revision'), 0) = ?
+                    ON CONFLICT(session_id) DO UPDATE SET revision = excluded.revision, source_key = excluded.source_key,
+                        statistics = excluded.statistics, trend = excluded.trend
+                """, pending)
+        return sessions
 
     def _session_summary(
-        self, database: str, source: _MarketSource | None, state: ReplayState,
-        calendar: BlindCalendar, fills: list[dict[str, Any]],
+        self, state: ReplayState, calendar: BlindCalendar, fills: list[dict[str, Any]],
     ) -> dict[str, Any]:
         trained_days = max(0, state.row_index - calendar.first + 1)
         summary = {
@@ -88,21 +140,13 @@ class TrainingAccountService:
         if state.status == "active":
             return summary
         if trained_days:
-            key = (database, source, state.id, state.revision) if source is not None else None
-            summary.update(self._finished_report(key, state, calendar, fills))
+            summary.update(self._finished_report(state, calendar, fills))
             summary.update(start_date=state.start_date, end_date=state.date)
         return summary
 
     def _finished_report(
-        self, key: _ReportKey | None, state: ReplayState, calendar: BlindCalendar, fills: list[dict[str, Any]],
+        self, state: ReplayState, calendar: BlindCalendar, fills: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        if key is not None:
-            with self._report_lock:
-                cached = self._reports.get(key)
-                if cached is not None:
-                    self._reports.move_to_end(key)
-                    return cached
-
         report = _build_report(state, fills)
         market = report["market"]
         equity = (state.cash + state.price * state.shares).quantize(_CENT, rounding=ROUND_HALF_UP)
@@ -115,7 +159,7 @@ class TrainingAccountService:
             end = bisect_left(calendar.dates, trade["end"][:10])
             returns = short_returns if end - start <= 5 else long_returns
             returns.append(trade["return_percent"])
-        summary = {
+        return {
             "final_equity": float(equity),
             "pnl": float(pnl),
             "return_percent": float(pnl / state.initial_cash * 100),
@@ -126,18 +170,10 @@ class TrainingAccountService:
                 "profit": round(fsum(max(0, trade["pnl"]) for trade in rounds), 2),
                 "loss": round(fsum(max(0, -trade["pnl"]) for trade in rounds), 2),
             },
-            "trend": _session_trend(market["points"]) if market is not None else None,
             "short_trades": _trade_summary(short_returns),
             "long_trades": _trade_summary(long_returns),
+            "trend": _session_trend(market["points"]) if market is not None else None,
         }
-        # 行情暂时不可用时保留成交统计，并允许下一次读取补齐基准。
-        if key is not None and market is not None:
-            with self._report_lock:
-                self._reports[key] = summary
-                self._reports.move_to_end(key)
-                if len(self._reports) > _REPORT_CACHE_SIZE:
-                    self._reports.popitem(last=False)
-        return summary
 
     def add_note(
         self, *, session_id: str, period: ReplayPeriod, date: str, order_index: int | None, tag: str, text: str,
@@ -191,17 +227,20 @@ class TrainingAccountService:
             raise ValueError("该分钟 K 线在本局图表中不可见。")
 
 
-def _market_source() -> _MarketSource | None:
+def _market_source_key() -> str | None:
+    legacy = market_data_path()
     try:
-        path, revision = daily_source(market_data_path())
+        path, revision = daily_source(legacy)
         if path is None:
             return None
-        if revision is not None:
-            return path, revision
-        info = path.stat()
+        # 已升级的库仍可能从旧 Parquet 重建某场次，因此也校验该文件的版本。
+        legacy_version = None
+        if legacy is not None and (revision is None or legacy.is_file()):
+            info = legacy.stat()
+            legacy_version = [str(legacy.resolve()), info.st_mtime_ns, info.st_size]
     except OSError:
         return None
-    return path, info.st_mtime_ns, info.st_size
+    return json.dumps([_SUMMARY_FORMAT_VERSION, market_library_scope(), str(path), revision, legacy_version])
 
 
 def _trade_summary(returns: list[float]) -> dict[str, int | float | None]:

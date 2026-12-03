@@ -57,6 +57,11 @@ export type TrainingAccount = {
 const accountPath = "/api/training-account";
 
 async function requestTrainingAccount<T>(path: string, fallback: string, init: RequestInit): Promise<T> {
+  if (!init.method && init.signal) {
+    // 总览挂载后可能立即切换或取消，让已失效的读取在发请求前退出。
+    await Promise.resolve();
+    init.signal.throwIfAborted();
+  }
   const response = await fetch(path, { ...init, cache: "no-store" });
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { detail?: unknown } | null;
@@ -65,8 +70,17 @@ async function requestTrainingAccount<T>(path: string, fallback: string, init: R
   return (await response.json()) as T;
 }
 
-export function fetchTrainingAccount(signal?: AbortSignal) {
-  return requestTrainingAccount<TrainingAccount>(accountPath, "读取训练账户失败", { signal });
+export function fetchTrainingAccount(signal?: AbortSignal, includeTrends = true) {
+  const path = includeTrends ? accountPath : `${accountPath}?include_trends=false`;
+  return requestTrainingAccount<TrainingAccount>(path, "读取训练账户失败", { signal });
+}
+
+export function fetchTrainingAccountSessions(sessionIds: readonly string[], signal?: AbortSignal) {
+  const params = new URLSearchParams();
+  for (const id of sessionIds) params.append("session_id", id);
+  return requestTrainingAccount<Pick<TrainingAccount, "sessions">>(
+    `${accountPath}/sessions?${params}`, "读取已结束场次失败", { signal },
+  );
 }
 
 export function createTrainingNote(input: TrainingNoteInput, signal?: AbortSignal) {

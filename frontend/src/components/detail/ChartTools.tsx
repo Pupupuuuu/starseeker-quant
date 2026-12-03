@@ -9,7 +9,7 @@ import {
   notifyDetailPeriodVisibilityChange,
   readDetailPeriodVisibility,
   saveDetailPeriodVisibility,
-  type DetailChartPeriod,
+  isDetailLinePeriod, type DetailCandlePeriod, type DetailChartPeriod,
 } from "./chartPanelState";
 import { DrawingPickerPopover } from "./DrawingLineStyleControls";
 
@@ -107,7 +107,7 @@ function MultiDayPeriodTab({ active, count, onSelect, onPointerSelect }: {
 }
 
 export function DetailChartPeriodControls({
-  label, activePeriod, onChange, multiDayCount, onMultiDayChange, onPointerSelect,
+  label, activePeriod, onChange, multiDayCount, onMultiDayChange, onPointerSelect, onCandleIntent,
 }: {
   label: string;
   activePeriod: DetailChartPeriod;
@@ -115,6 +115,7 @@ export function DetailChartPeriodControls({
   multiDayCount: number;
   onMultiDayChange: (days: number) => void;
   onPointerSelect?: () => void;
+  onCandleIntent?: (period: DetailCandlePeriod, active: boolean) => void;
 }) {
   const [visiblePeriods, setVisiblePeriods] = useState(readDetailPeriodVisibility);
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
@@ -165,7 +166,16 @@ export function DetailChartPeriodControls({
               role="tab" aria-selected={period === activePeriod} onClick={(event) => {
                 onChange(period);
                 if (event.detail > 0) onPointerSelect?.();
-              }}>
+              }} {...(onCandleIntent && !isDetailLinePeriod(period) ? {
+                onPointerEnter: (event: React.PointerEvent<HTMLButtonElement>) => {
+                  if (event.pointerType !== "touch") onCandleIntent(period, true);
+                },
+                onPointerLeave: () => onCandleIntent(period, false),
+                onFocus: (event: React.FocusEvent<HTMLButtonElement>) => {
+                  if (event.currentTarget.matches(":focus-visible")) onCandleIntent(period, true);
+                },
+                onBlur: () => onCandleIntent(period, false),
+              } : {})}>
               {DETAIL_PERIOD_LABELS[period].replace(" 分钟线", "分钟")}
             </button>
           ))}

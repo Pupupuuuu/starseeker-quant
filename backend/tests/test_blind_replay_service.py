@@ -11,9 +11,11 @@ from unittest.mock import patch
 from fastapi import HTTPException
 
 from app.api import blind_replay, replay
+from app.core.config import MarketLibraries, MarketLibrary, use_market_libraries
 from app.services.blind_replay_service import _available_starts, _choose_start
 from app.services.detail_snapshot import _snapshot
 from app.services.replay_market import ReplayMarketDay, replay_market
+from app.services.replay_service import ReplayState, _order_records
 from app.services.replay_timeline import day_events
 
 
@@ -25,10 +27,15 @@ class BlindReplayServiceTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
+        self.libraries = (
+            MarketLibrary("primary", root / "market.duckdb", legacy=True),
+            MarketLibrary("alternate", root / "alternate" / "market.duckdb"),
+        )
         self.enterContext(patch.dict("os.environ", {
             "STARSEEKER_REPLAY_PATH": str(root / "stock.sqlite3"),
             "STARSEEKER_BLIND_REPLAY_PATH": str(root / "blind.sqlite3"),
         }))
+        blind_replay.service.initialize_storage()
         days = [date(2020, 1, 1) + timedelta(days=index) for index in range(80)]
         self.snapshot = _snapshot(self.symbol, "one", [
             {"date": day.isoformat(), "open": 11., "high": 15., "low": 9., "close": 12.,
@@ -41,7 +48,7 @@ class BlindReplayServiceTest(unittest.TestCase):
         self.choose_start = self.enterContext(patch("app.services.blind_replay_service._choose_start", side_effect=lambda period, coverage: (
             self.snapshot, self.first, len(self.snapshot.rows) - 1 if period == "unlimited" else self.last,
         )))
-        self.enterContext(patch.object(replay_market, "version", return_value=None))
+        self.enterContext(patch.object(replay_market, "versions", return_value={}))
 
     def start(self, period="month", **settings):
         return blind_replay.start_session(blind_replay.BlindReplayStart(period=period, initial_cash=10000, **settings))
@@ -59,6 +66,50 @@ class BlindReplayServiceTest(unittest.TestCase):
         self.assertNotIn(self.symbol, serialized)
         self.assertNotRegex(serialized, r"2020-[0-9]{2}-[0-9]{2}")
         self.assertNotIn('"identity"', serialized)
+
+    def test_active_and_single_queries_project_only_the_requested_round(self) -> None:
+        with use_market_libraries(MarketLibraries(self.libraries, "alternate")):
+            self.start()
+        with use_market_libraries(MarketLibraries(self.libraries, "primary")):
+            closed = self.act(self.start(), "finish")
+            active = self.act(self.start())
+            catalog = blind_replay.list_sessions()
+            with (
+                patch.object(ReplayState, "deserialize", wraps=ReplayState.deserialize) as deserialize,
+                patch("app.services.replay_service._order_records", wraps=_order_records) as orders,
+            ):
+                resumed = blind_replay.active_session()["active"]
+                self.assertEqual(resumed, catalog["active"])
+                self.assertEqual((resumed["timestamp"], resumed["phase"], resumed["revision"]),
+                                 (active["timestamp"], active["phase"], active["revision"]))
+                ended = blind_replay.get_session(closed["id"])
+                self.assertEqual(ended, catalog["history"][0])
+                self.assertEqual([json.loads(call.args[0])["id"] for call in deserialize.call_args_list],
+                                 [active["id"], closed["id"]])
+                self.assertEqual([call.args[1] for call in orders.call_args_list], [active["id"], closed["id"]])
+            self.assert_anonymous(resumed)
+            self.assert_anonymous(ended)
+
+    def test_single_lookup_preserves_legacy_active_and_archived_library_rules(self) -> None:
+        with use_market_libraries(MarketLibraries(self.libraries, "primary")):
+            ended = self.act(self.start(), "finish")
+            legacy = self.start()
+            with blind_replay.service._connect(write=True) as connection:
+                connection.execute("""
+                    UPDATE replay_sessions SET state = json_remove(state, '$.market_library') WHERE id = ?
+                """, (legacy["id"],))
+            self.assertEqual(blind_replay.active_session()["active"], blind_replay.get_session(legacy["id"]))
+        with use_market_libraries(MarketLibraries(self.libraries, "alternate")):
+            self.assertEqual(blind_replay.active_session(), {"active": None})
+            with self.assertRaises(HTTPException) as conflict:
+                blind_replay.get_session(legacy["id"])
+            self.assertEqual(conflict.exception.status_code, 409)
+            archived = blind_replay.get_session(ended["id"])
+            self.assertEqual((archived["id"], archived["revision"]), (ended["id"], ended["revision"]))
+            self.assert_anonymous(archived)
+            with self.assertRaises(HTTPException) as missing:
+                blind_replay.get_session("missing")
+            self.assertEqual(missing.exception.status_code, 404)
 
     def test_monthly_clock_pauses_at_deadline_inside_calendar_bucket(self) -> None:
         self.first = 3

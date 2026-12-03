@@ -18,10 +18,10 @@ _LOCK_RETRY_DELAYS = (0.05, 0.1, 0.2)
 _LOCK_ERRORS = ("could not set lock", "conflicting lock", "being used by another process", "另一个程序正在使用此文件")
 
 
-def connect_market_database(path: Path) -> duckdb.DuckDBPyConnection:
+def connect_market_database(path: Path, *, read_only: bool = False) -> duckdb.DuckDBPyConnection:
     for delay in (*_LOCK_RETRY_DELAYS, None):
         try:
-            return duckdb.connect(str(path.resolve()))
+            return duckdb.connect(str(path.resolve()), read_only=read_only)
         except duckdb.IOException as exc:
             if not any(message in str(exc).lower() for message in _LOCK_ERRORS):
                 raise
@@ -54,10 +54,27 @@ def imported_minute_version(connection: duckdb.DuckDBPyConnection, period: str, 
     return imported_version(connection, period)
 
 
+def imported_minute_versions(
+    connection: duckdb.DuckDBPyConnection, periods: tuple[str, ...], symbol: str,
+) -> dict[str, str]:
+    versions: dict[str, str] = {}
+    if periods and _has_table(connection, "minute_import_versions"):
+        versions.update(connection.execute("""
+            SELECT period, version FROM minute_import_versions
+            WHERE symbol = ? AND period IN (SELECT unnest(?::VARCHAR[]))
+        """, [symbol, list(periods)]).fetchall())
+    remaining = [period for period in periods if period not in versions]
+    if remaining and _has_table(connection, "import_versions"):
+        versions.update(connection.execute("""
+            SELECT period, version FROM import_versions WHERE period IN (SELECT unnest(?::VARCHAR[]))
+        """, [remaining]).fetchall())
+    return versions
+
+
 def daily_source(legacy: Path | None) -> tuple[Path | None, str | None]:
     database = market_database_path()
     if database is not None and database.is_file():
-        with connect_market_database(database) as connection:
+        with connect_market_database(database, read_only=True) as connection:
             version = imported_version(connection, "daily")
         if version is not None:
             return database, version
@@ -68,7 +85,7 @@ def daily_source(legacy: Path | None) -> tuple[Path | None, str | None]:
 def connect_daily(path: Path | str) -> Iterator[duckdb.DuckDBPyConnection]:
     path = Path(path)
     database = path.suffix == ".duckdb"
-    with (connect_market_database(path) if database else duckdb.connect()) as connection:
+    with (connect_market_database(path, read_only=True) if database else duckdb.connect()) as connection:
         if not database:
             connection.read_parquet(str(path)).create_view("daily_bars")
         yield connection

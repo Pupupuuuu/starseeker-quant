@@ -3,7 +3,7 @@ import type { DailyQuote } from "../../app/detailApi";
 import { canonicalDetailSymbol } from "../../app/detailNavigation";
 import type { WatchlistItem } from "../../app/watchlistApi";
 import type { ReactNode } from "react";
-import DataSupplementButton from "./DataSupplementButton";
+import DataSupplementButton from "../DataSupplementButton";
 import { StockSummaryIdentity, StockSummaryQuote } from "./StockSummaryQuote";
 
 type StockDetailSummaryProps = {
@@ -82,7 +82,8 @@ export default function StockDetailSummary({
           )}
           {symbol && (
             <>
-              {canonicalSymbol && <DataSupplementButton key={canonicalSymbol} symbol={canonicalSymbol} />}
+              {canonicalSymbol && <DataSupplementButton key={canonicalSymbol} targetLabel={canonicalSymbol}
+                target={{ type: "supplement", symbol: canonicalSymbol }} />}
               {drawingToolbar ? <div className="detail-summary-drawing-host">{drawingToolbar}</div> : null}
               <button type="button" onClick={onOpenReplay}>盲测</button>
               <button className="detail-summary-watchlist" type="button" disabled={busy} onClick={() => void updateMembership()}>

@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import type { TrainingReplayTarget } from "../app/navigationHistory";
 import { BLIND_REPLAY_SOURCE, type BlindReplayPeriod, type ReplaySession } from "../app/replayApi";
 import { formatReplayDay, formatReplayTimestamp, isReplayDayKey } from "../app/replayTime";
 import type { TrainingNote } from "../app/trainingAccountApi";
-import ReplayChartWorkspace from "../components/replay/ReplayChartWorkspace";
+import DataSupplementButton from "../components/DataSupplementButton";
 import { ReplayControls, ReplayDialog, ReplayHeaderPlayback, ReplayRewindButton, type ReplaySessionDialog } from "../components/replay/ReplayControls";
 import ReplayHeading from "../components/replay/ReplayHeading";
 import ReplaySessionLayout from "../components/replay/ReplaySessionLayout";
@@ -12,6 +12,8 @@ import { replayOrderChartDate } from "../components/replay/replayTrades";
 import { useReplaySession } from "../components/replay/useReplaySession";
 import TrainingAccountPage from "./TrainingAccountPage";
 import "../styles/replay-page.css";
+
+const ReplayChartWorkspace = lazy(() => import("../components/replay/ReplayChartWorkspace"));
 
 const periods = [
   { value: "month", label: "1 个月", detail: "约 21 个交易日" },
@@ -39,11 +41,11 @@ function BlindReplayDeadline({ session }: { session: ReplaySession }) {
 }
 
 function BlindReplaySetup({ onEnter, onClose }: {
-  onEnter: (sessionId: string) => void;
+  onEnter: (session: ReplaySession) => void;
   onClose: () => void;
 }) {
   const replay = useReplaySession(BLIND_REPLAY_SOURCE);
-  const { open, session } = replay;
+  const { open } = replay;
   const [period, setPeriod] = useState<BlindReplayPeriod>("unlimited");
   const [rules, setRules] = useState({ allow_extension: false, sell_on_finish: false, show_real_dates: false });
   const [initialCash, setInitialCash] = useState("100000");
@@ -52,9 +54,6 @@ function BlindReplaySetup({ onEnter, onClose }: {
   const busy = Boolean(replay.pending);
 
   useEffect(() => { open(); }, [open]);
-  useEffect(() => {
-    if (session) onEnter(session.id);
-  }, [onEnter, session]);
 
   const start = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -68,12 +67,12 @@ function BlindReplaySetup({ onEnter, onClose }: {
       commission_rate: Number(commissionPercent) / 100,
       active_id: active?.id ?? null,
       revision: active?.revision ?? null,
-    });
+    }, onEnter);
   };
 
   return (
     <ReplayDialog title="开始匿名盲测" className="blind-replay-settings"
-      onClose={onClose} closeDisabled={replay.pending === "start" || Boolean(session)}>
+      onClose={onClose} closeDisabled={replay.pending === "start"}>
       {replay.error ? (
         <div className="replay-error" role="alert">
           <span>{replay.error.message}</span>
@@ -88,7 +87,7 @@ function BlindReplaySetup({ onEnter, onClose }: {
             <strong>上次进度</strong>
             <p>{formatReplayDay(active.date)} · {phaseLabels[active.phase]}</p>
           </div>
-          <button className="replay-primary" type="button" disabled={busy || replay.error?.conflict} onClick={() => replay.resume(active)}>继续盲测</button>
+          <button className="replay-primary" type="button" disabled={busy || replay.error?.conflict} onClick={() => onEnter(active)}>继续盲测</button>
         </div>
       ) : null}
       <form className="blind-replay-form" onSubmit={start}>
@@ -145,12 +144,14 @@ function BlindReplaySetup({ onEnter, onClose }: {
   );
 }
 
-function BlindReplaySessionPage({ target, dataRevision, onReturnToOverview }: {
+function BlindReplaySessionPage({ target, initialSession, dataRevision, onReturnToOverview }: {
   target: TrainingReplayTarget;
+  initialSession?: ReplaySession;
   dataRevision: number;
   onReturnToOverview: () => void;
 }) {
-  const replay = useReplaySession(BLIND_REPLAY_SOURCE, { initialModalOpen: false });
+  const replay = useReplaySession(BLIND_REPLAY_SOURCE, { initialModalOpen: false, initialSession, dataRevision });
+  const [openedFromSetup] = useState(Boolean(initialSession));
   const { session, open } = replay;
   const [dialog, setDialog] = useState<ReplaySessionDialog | null>(null);
   const [noteDraft, setNoteDraft] = useState<ReplayNoteDraft | null>(null);
@@ -158,11 +159,14 @@ function BlindReplaySessionPage({ target, dataRevision, onReturnToOverview }: {
   const [noteSaved, setNoteSaved] = useState(false);
   const [statisticsVisible, setStatisticsVisible] = useState(true);
   const busy = Boolean(replay.pending);
+  const canPauseToSupplement = replay.playing && replay.pending === "advance";
   const timestamp = session?.timestamp ?? session?.date;
   const canAddNote = session && session.status !== "active";
   const note = showNote && session?.id === target.sessionId ? target.note : undefined;
 
-  useEffect(() => { open("session", target.sessionId); }, [open, target.sessionId]);
+  useEffect(() => {
+    if (!openedFromSetup) open("session", target.sessionId);
+  }, [open, openedFromSetup, target.sessionId]);
   useEffect(() => { setStatisticsVisible(true); }, [target.sessionId]);
 
   const showDialog = (next: ReplaySessionDialog) => {
@@ -198,6 +202,10 @@ function BlindReplaySessionPage({ target, dataRevision, onReturnToOverview }: {
         }}>
           {session && <>
             <ReplayRewindButton replay={replay} />
+            <DataSupplementButton key={session.id} className="detail-tool-button"
+              disabled={busy && !canPauseToSupplement} onOpen={replay.pause}
+              targetLabel={session.identity?.symbol ?? "匿名标的"}
+              target={{ type: "replay-supplement", source: "blind", session_id: session.id }} />
             <button className="detail-tool-button" type="button" disabled={busy} onClick={() => showDialog("orders")}>交易记录</button>
             {session.status === "active" ? (!session.awaiting_deadline &&
               <button className="detail-tool-button" type="button" disabled={busy || replay.error?.conflict}
@@ -215,17 +223,21 @@ function BlindReplaySessionPage({ target, dataRevision, onReturnToOverview }: {
       </header>
       {session ? (
         <ReplaySessionLayout sidebarVisible={statisticsVisible} chart={
-          <ReplayChartWorkspace key={session.id} session={session}
-            loadVersion={replay.loadVersion} dataRevision={dataRevision} onPeriodChange={replay.setFocusedPeriod}
-            statisticsVisible={statisticsVisible}
-            onToggleStatistics={() => setStatisticsVisible((visible) => !visible)}
-            onNoteBar={canAddNote ? (period, date) => {
-              setNoteSaved(false);
-              setNoteDraft({ period, date, order_index: null });
-            } : undefined} note={note} onClearNote={() => setShowNote(false)} />
+          <Suspense fallback={<p className="detail-route-loading" role="status">正在打开盲测图表…</p>}>
+            <ReplayChartWorkspace key={session.id} session={session}
+              loadVersion={replay.loadVersion} dataRevision={dataRevision} onPeriodChange={replay.setFocusedPeriod}
+              prefetchEnabled={!busy && !replay.playing && !dialog && !noteDraft}
+              statisticsVisible={statisticsVisible}
+              onToggleStatistics={() => setStatisticsVisible((visible) => !visible)}
+              onNoteBar={canAddNote ? (period, date) => {
+                setNoteSaved(false);
+                setNoteDraft({ period, date, order_index: null });
+              } : undefined} note={note} onClearNote={() => setShowNote(false)} />
+          </Suspense>
         }>
           <ReplayControls replay={replay} name={session.identity?.name ?? session.identity?.symbol ?? "匿名标的"}
-            dialog={dialog} onDialogChange={setDialog} onNoteOrder={canAddNote ? addOrderNote : undefined} />
+            dialog={dialog} onDialogChange={setDialog} onNoteOrder={canAddNote ? addOrderNote : undefined}
+            statisticsVisible={statisticsVisible} />
           {noteDraft && <ReplayNoteDialog sessionId={session.id} draft={noteDraft} onClose={() => setNoteDraft(null)}
             onSaved={() => {
               setNoteDraft(null);
@@ -250,7 +262,15 @@ export default function BlindReplayPage({ entryId, target, dataRevision, onOpenR
   onReturnToOverview: () => void;
 }) {
   const [setupOpen, setSetupOpen] = useState(false);
+  const [pendingSession, setPendingSession] = useState<{ originEntryId: number; session: ReplaySession } | null>(null);
   const setupTrigger = useRef<HTMLButtonElement | null>(null);
+  const initialSession = pendingSession && pendingSession.originEntryId !== entryId && pendingSession.session.id === target?.sessionId
+    ? pendingSession.session : undefined;
+
+  useEffect(() => {
+    // 快照只用于下一次打开场次，返回或重新进入时仍读取当前进度。
+    if (pendingSession && pendingSession.originEntryId !== entryId) setPendingSession(null);
+  }, [entryId, pendingSession]);
 
   useEffect(() => {
     if (setupOpen || !setupTrigger.current) return;
@@ -265,11 +285,13 @@ export default function BlindReplayPage({ entryId, target, dataRevision, onOpenR
         setSetupOpen(true);
       }} />
       {target ? (
-        <BlindReplaySessionPage key={entryId} target={target} dataRevision={dataRevision} onReturnToOverview={onReturnToOverview} />
+        <BlindReplaySessionPage key={entryId} target={target} initialSession={initialSession}
+          dataRevision={dataRevision} onReturnToOverview={onReturnToOverview} />
       ) : setupOpen ? (
-        <BlindReplaySetup onClose={() => setSetupOpen(false)} onEnter={(sessionId) => {
+        <BlindReplaySetup onClose={() => setSetupOpen(false)} onEnter={(session) => {
+          setPendingSession({ originEntryId: entryId, session });
           setSetupOpen(false);
-          onOpenReplay(sessionId);
+          onOpenReplay(session.id);
         }} />
       ) : null}
     </>

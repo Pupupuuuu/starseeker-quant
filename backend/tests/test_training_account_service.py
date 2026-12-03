@@ -17,7 +17,7 @@ from app.core.config import market_data_path
 from app.services.detail_service import DetailDataUnavailableError
 from app.services.detail_snapshot import _snapshot
 from app.services.replay_market import ReplayMarketDay, replay_market
-from app.services.replay_service import _build_report
+from app.services.replay_service import ReplayState, _build_report, _order_records
 from app.services.replay_timeline import day_events
 from app.services.training_account_service import _session_trend
 
@@ -37,6 +37,7 @@ class TrainingAccountServiceTest(unittest.TestCase):
             "STARSEEKER_BLIND_REPLAY_PATH": str(self.blind_path),
             "STARSEEKER_REPLAY_PATH": str(self.stock_path),
         }))
+        blind_replay.service.initialize_storage()
         source = market_data_path()
         source.parent.mkdir(parents=True)
         source.write_bytes(b"one")
@@ -50,7 +51,7 @@ class TrainingAccountServiceTest(unittest.TestCase):
         self.enterContext(patch("app.services.blind_replay_service._choose_start", side_effect=lambda period, coverage: (
             self.snapshot, self.first, self.first + 20,
         )))
-        self.enterContext(patch.object(replay_market, "version", return_value=None))
+        self.enterContext(patch.object(replay_market, "versions", return_value={}))
         self.enterContext(patch("app.services.training_account_service._instrument_names", return_value={self.symbol: "招商银行"}))
 
     def start(self, **settings):
@@ -70,6 +71,44 @@ class TrainingAccountServiceTest(unittest.TestCase):
         return blind_replay.reveal(session["id"], blind_replay.BlindReplayReveal(
             revision=session["revision"], revealed=revealed,
         ))
+
+    def test_lean_account_keeps_statistics_and_notes_and_reuses_report_for_selected_trends(self) -> None:
+        ended = self.act(self.act(self.start()), "finish")
+        note = self.note(ended, ended["date"])
+        self.start()
+        with patch("app.services.training_account_service._build_report", wraps=_build_report) as build:
+            lean = training_account.get_account(include_trends=False)
+            row = training_account.get_sessions([ended["id"]])["sessions"][0]
+            full = training_account.get_account()
+            build.assert_called_once()
+        self.assertIsNotNone(row["trend"])
+        self.assertEqual(full["sessions"][1], row)
+        self.assertEqual(lean, {"sessions": [{**item, "trend": None} for item in full["sessions"]], "notes": [note]})
+        self.assertIsNone(lean["sessions"][0]["identity"])
+        self.assertNotIn("start_date", lean["sessions"][0])
+        self.assertEqual(training_account.get_account(include_trends=False), lean)
+
+    def test_selected_session_batch_reads_only_requested_ended_rows_in_request_order(self) -> None:
+        first = self.act(self.act(self.start()), "finish")
+        self.act(self.act(self.start()), "finish")
+        last = self.act(self.act(self.start()), "finish")
+        active = self.start()
+        account = {row["id"]: row for row in training_account.get_account()["sessions"]}
+        # 清掉前一次总览写入的摘要缓存，验证批量读取确实只加载请求中的已结束场次。
+        with blind_replay.service._connect(write=True) as connection:
+            connection.execute("DELETE FROM training_account_summaries")
+        requested = [first["id"], "missing", active["id"], last["id"], first["id"]]
+        service_module = "app.services.training_account_service"
+        with (
+            patch.object(ReplayState, "deserialize", wraps=ReplayState.deserialize) as deserialize,
+            patch(f"{service_module}._order_records", wraps=_order_records) as orders,
+            patch(f"{service_module}._read_notes") as notes,
+        ):
+            selected = training_account.get_sessions(requested)
+            self.assertEqual(selected, {"sessions": [account[first["id"]], account[last["id"]]]})
+            self.assertEqual(deserialize.call_count, 2)
+            self.assertCountEqual([call.args[1] for call in orders.call_args_list], [first["id"], last["id"]])
+            notes.assert_not_called()
 
     def test_progress_and_closed_rounds_use_trading_days_and_preserve_missing_source_history(self) -> None:
         self.assertEqual(training_account.get_account(), {"sessions": [], "notes": []})

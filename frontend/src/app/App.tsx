@@ -10,7 +10,7 @@ import { ReplayControls } from "../components/replay/ReplayControls";
 import { useReplaySession } from "../components/replay/useReplaySession";
 import { DataImportContext, useDataImport } from "../components/useDataImport";
 import { appSections, type SectionId } from "./sections";
-import type { DataImportJob } from "./dataImportApi";
+import { isSupplementJob, type DataImportJob } from "./dataImportApi";
 import { canonicalDetailSymbol, type DetailContext, type DetailDirection } from "./detailNavigation";
 import { addToWatchlist, deleteFromWatchlist, fetchWatchlist, type WatchlistItem } from "./watchlistApi";
 import { createWatchlistDetailSource } from "./watchlistNavigation";
@@ -97,20 +97,24 @@ export default function App() {
   const watchlistSymbols = useMemo(() => new Set(watchlist.map(({ symbol }) => symbol)), [watchlist]);
   const toggleSidebar = useCallback(() => setSidebarHidden((hidden) => !hidden), []);
   const refreshImportedData = useCallback((job: DataImportJob) => {
-    if (job.kind === "symbol") {
+    if (isSupplementJob(job)) {
       const periods = job.results.filter(({ status }) => status === "completed")
         .flatMap(({ period, refreshed_periods }) => [period, ...(refreshed_periods ?? [])]);
-      const symbol = canonicalDetailSymbol(job.symbol);
-      if (symbol && periods.length > 0) {
+      if (periods.length === 0) return;
+      const symbol = canonicalDetailSymbol(job.symbol ?? undefined);
+      if (symbol) {
         setSymbolRevisions((current) => ({ ...current, [symbol]: bumpDataRevisions(current[symbol] ?? {}, periods) }));
-        setBlindDataRevision((current) => current + 1);
+      } else {
+        setDataRevisions((current) => bumpDataRevisions(current, periods));
       }
     } else if (job.status === "completed") {
       setDataRevisions((current) => bumpDataRevisions(
         current, job.period === "daily" ? DETAIL_PERIOD_ORDER : [job.period, ...(job.refreshed_periods ?? [])],
       ));
-      setBlindDataRevision((current) => current + 1);
+    } else {
+      return;
     }
+    setBlindDataRevision((current) => current + 1);
   }, []);
   const importer = useDataImport(refreshImportedData);
   const currentSymbolRevisions = detailSymbol ? symbolRevisions[detailSymbol] : undefined;

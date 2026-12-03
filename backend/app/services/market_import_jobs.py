@@ -24,7 +24,11 @@ from app.services.market_synthesis import synthesize_period
 MinutePeriod = Literal["1min", "5min", "15min", "30min", "60min"]
 SupplementPeriod = Literal[MinutePeriod, "weekly", "monthly"]
 Period = Literal["daily", SupplementPeriod]
+ReplaySupplementSource = Literal["stock", "blind"]
 _SUPPLEMENT_PERIODS = get_args(SupplementPeriod)
+_REPORT_COUNTS = (
+    "files_total", "files_done", "added", "duplicates", "conflicts", "invalid", "replaced", "synthesized", "updated",
+)
 logger = logging.getLogger(__name__)
 _lock = Lock()
 _job: dict[str, Any] | None = None
@@ -110,8 +114,7 @@ def _update(job_id: str, progress: dict[str, Any]) -> None:
 
 def _report() -> dict[str, Any]:
     return {
-        "files_total": 0, "files_done": 0, "added": 0, "duplicates": 0, "conflicts": 0,
-        "invalid": 0, "replaced": 0, "synthesized": 0, "updated": 0, "errors": [],
+        **dict.fromkeys(_REPORT_COUNTS, 0), "errors": [],
         "previous_latest_date": None, "latest_date": None, "error": None,
     }
 
@@ -185,8 +188,24 @@ def _supplement_period(
     return {"status": "failed", "error": f"{csv_error}。{message}" if csv_error else message}
 
 
+def _anonymous_report(report: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    # 全局导入状态也会返回此报告，只保留可公开的计数、周期和固定提示。
+    error = None
+    if result["status"] == "failed":
+        error = "此周期补充失败，请检查数据配置和源行情。"
+    elif result.get("error"):
+        error = "CSV 已导入，但合成缺口时遇到错误。"
+    return {
+        **{key: report[key] for key in (*_REPORT_COUNTS, "available") if key in report},
+        "refreshed_periods": [period for period in report.get("refreshed_periods", ()) if period in _SUPPLEMENT_PERIODS],
+        "status": result["status"], "error": error,
+        "errors": ["部分 CSV 内容无法导入，请检查源文件。"] if report["errors"] else [],
+    }
+
+
 def _run_supplement(
     job_id: str, symbol: str, periods: list[SupplementPeriod], directories: dict[str, str], allow_synthesis: bool,
+    anonymous: bool,
 ) -> None:
     results: list[dict[str, Any]] = []
     for period in periods:
@@ -198,7 +217,8 @@ def _run_supplement(
         except Exception as exc:
             logger.exception("补充 %s %s 行情失败", symbol, period)
             result = {"status": "failed", "error": str(exc)}
-        results.append({**report, **result, "period": period})
+        details = _anonymous_report(report, result) if anonymous else {**report, **result}
+        results.append({**details, "period": period})
         _update(job_id, {"files_done": len(results), "results": list(results)})
 
     succeeded = any(result["status"] == "completed" for result in results)
@@ -208,23 +228,44 @@ def _run_supplement(
 def start_supplement(
     symbol: str, periods: list[SupplementPeriod], allow_synthesis: bool = False,
 ) -> dict[str, Any]:
-    global _job
     symbol = normalize_symbol(symbol)
+    return _start_symbol_job(lambda: symbol, periods, allow_synthesis)
+
+
+def start_replay_supplement(
+    source: ReplaySupplementSource, session_id: str, resolve_symbol: Callable[[], str],
+    periods: list[SupplementPeriod], allow_synthesis: bool = False,
+) -> dict[str, Any]:
+    return _start_symbol_job(resolve_symbol, periods, allow_synthesis, replay=(source, session_id))
+
+
+def _start_symbol_job(
+    resolve_symbol: Callable[[], str], periods: list[SupplementPeriod], allow_synthesis: bool, *,
+    replay: tuple[ReplaySupplementSource, str] | None = None,
+) -> dict[str, Any]:
+    global _job
     if not periods or len(set(periods)) != len(periods) or any(period not in _SUPPLEMENT_PERIODS for period in periods):
         raise ValueError("请选择一个或多个不同的周期")
     ordered = [period for period in _SUPPLEMENT_PERIODS if period in periods]
     with _lock:
         _check_idle()
+        symbol = resolve_symbol()
         writable_market_database_path()
         directories = _directories()
         job_id = uuid4().hex
-        _job = {
+        job = {
             "id": job_id, "kind": "symbol", "symbol": symbol, "periods": ordered,
             "status": "running", "files_total": len(periods), "files_done": 0, "results": [],
         }
+        anonymous = False
+        if replay is not None:
+            source, session_id = replay
+            anonymous = source == "blind"
+            job.update(kind="replay", source=source, session_id=session_id, symbol=None if anonymous else symbol)
+        _job = job
         Thread(
             target=partial(copy_context().run, _run_supplement),
-            args=(job_id, symbol, ordered, directories, allow_synthesis),
+            args=(job_id, symbol, ordered, directories, allow_synthesis, anonymous),
             name="market-symbol-supplement", daemon=True,
         ).start()
         return _state(directories)

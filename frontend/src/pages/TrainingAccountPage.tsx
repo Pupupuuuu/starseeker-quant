@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { CHART_PERIOD_LABELS } from "../app/detailApi";
 import { DETAIL_PERIOD_LABELS } from "../components/detail/chartPanelState";
 import { formatChange, formatNumber } from "../app/marketFormat";
@@ -6,6 +6,7 @@ import { deleteBlindReplaySession, ReplayRequestError, type BlindReplayPeriod, t
 import { formatReplayTimestamp } from "../app/replayTime";
 import {
   fetchTrainingAccount,
+  fetchTrainingAccountSessions,
   type TrainingAccount,
   type TrainingAccountSession,
   type TrainingNote,
@@ -50,6 +51,8 @@ type Sample = "all" | (typeof trainingReturnGroups)[number]["value"] | HoldingGr
 
 const emptyHistoryFilters = { query: "", from: "", through: "", minimumDays: "" };
 type HistoryFilters = typeof emptyHistoryFilters;
+const overviewPageSize = 20;
+const overviewPrefetchDistance = 220;
 
 function median(values: (number | null)[]) {
   const ordered = values.filter((value): value is number => value !== null).sort((a, b) => a - b);
@@ -204,20 +207,87 @@ function SessionTable({ sessions, holding, onOpenReplay, onDeleteReplay }: {
   );
 }
 
-function Overview({ sessions, sample, onSelectSample, onOpenReplay }: {
+function OverviewSessionList({ sessions, holding, active, scrollRoot, onOpenReplay }: {
   sessions: TrainingAccountSession[];
+  holding?: HoldingGroup;
+  active: boolean;
+  scrollRoot: RefObject<HTMLElement | null>;
+  onOpenReplay: Props["onOpenReplay"];
+}) {
+  // 列表按筛选项与场次版本挂载，按同一份有序标识分批请求。
+  const [sessionIds] = useState(() => sessions.map(({ id }) => id));
+  const [page, setPage] = useState<{ offset: number; rows: TrainingAccountSession[] }>({ offset: 0, rows: [] });
+  const [requestedEnd, setRequestedEnd] = useState(() => Math.min(overviewPageSize, sessionIds.length));
+  const [error, setError] = useState<string | null>(null);
+  const loading = page.offset < requestedEnd && !error;
+  const hasMore = page.offset < sessionIds.length;
+
+  useEffect(() => {
+    if (!active || !loading) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const batch = sessionIds.slice(page.offset, requestedEnd);
+    void fetchTrainingAccountSessions(batch, signal).then(({ sessions: rows }) => {
+      if (!signal.aborted) {
+        setPage((current) => ({ offset: requestedEnd, rows: [...current.rows, ...rows] }));
+      }
+    }).catch((reason: unknown) => {
+      if (!signal.aborted) setError(reason instanceof Error ? reason.message : "读取已结束场次失败");
+    });
+    return () => controller.abort();
+  }, [active, loading, page.offset, requestedEnd, sessionIds]);
+
+  useEffect(() => {
+    const root = scrollRoot.current;
+    if (!active || !root || loading || error || !hasMore) return;
+    const prefetch = () => {
+      const remaining = root.scrollHeight - root.scrollTop - root.clientHeight;
+      if (remaining <= 1 || (root.scrollTop > 0 && remaining <= overviewPrefetchDistance)) {
+        setRequestedEnd(Math.min(sessionIds.length, page.offset + overviewPageSize));
+      }
+    };
+    const observer = new ResizeObserver(prefetch);
+    observer.observe(root);
+    root.addEventListener("scroll", prefetch, { passive: true });
+    prefetch();
+    return () => {
+      observer.disconnect();
+      root.removeEventListener("scroll", prefetch);
+    };
+  }, [active, error, hasMore, loading, page.offset, scrollRoot, sessionIds.length]);
+
+  return (
+    <>
+      {page.rows.length > 0 && <SessionTable sessions={page.rows} holding={holding} onOpenReplay={onOpenReplay} />}
+      {loading && <p className="training-account-inline-empty" role="status">
+        {page.offset === 0 ? "正在读取已结束场次…" : "正在加载更多场次…"}
+      </p>}
+      {error && <div className="training-account-message" role="alert">
+        <p>{error}</p>
+        <button type="button" onClick={() => setError(null)}>重试</button>
+      </div>}
+      {!hasMore && page.rows.length === 0 && <p className="training-account-inline-empty">暂无可查看的场次。</p>}
+    </>
+  );
+}
+
+function Overview({ sessions, period, sample, active, scrollRoot, onSelectSample, onOpenReplay }: {
+  sessions: TrainingAccountSession[];
+  period: BlindReplayPeriod | "all";
   sample: Sample;
+  active: boolean;
+  scrollRoot: RefObject<HTMLElement | null>;
   onSelectSample: (sample: Sample) => void;
   onOpenReplay: Props["onOpenReplay"];
 }) {
   const { ended, returns, sessionOutcomes, roundOutcomes, sessionsByReturn, benchmark, payoffRatios } = summarizeTrainingOverview(sessions);
-  const active = sessions.find((session) => session.status === "active");
+  const activeSession = sessions.find((session) => session.status === "active");
   if (ended.length === 0) {
     return (
       <div className="training-account-message">
         <strong>当前周期暂无已结束的盲测</strong>
         <p>完成或提前结束一局后，可在这里查看收益、回撤和持有期对比。</p>
-        {active && <button type="button" onClick={() => onOpenReplay(active.id)}>继续盲测</button>}
+        {activeSession && <button type="button" onClick={() => onOpenReplay(activeSession.id)}>继续盲测</button>}
       </div>
     );
   }
@@ -292,7 +362,8 @@ function Overview({ sessions, sample, onSelectSample, onOpenReplay }: {
           {sample !== "all" && <button type="button" onClick={() => onSelectSample("all")}>查看全部</button>}
         </div>
         {selectedSessions.length > 0
-          ? <SessionTable sessions={selectedSessions} holding={holdingSelection?.value} onOpenReplay={onOpenReplay} />
+          ? <OverviewSessionList key={JSON.stringify([period, sample, selectedSessions.map(({ id, revision }) => [id, revision])])}
+            sessions={selectedSessions} holding={holdingSelection?.value} active={active} scrollRoot={scrollRoot} onOpenReplay={onOpenReplay} />
           : <p className="training-account-inline-empty">当前分组暂无样本。</p>}
       </section>
     </>
@@ -450,34 +521,43 @@ export default function TrainingAccountPage({ active, onOpenReplay, onStartRepla
   const [chartPeriod, setChartPeriod] = useState<ReplayPeriod | "all">("all");
   const [sample, setSample] = useState<Sample>("all");
   const [filters, setFilters] = useState(emptyHistoryFilters);
-  const [account, setAccount] = useState<TrainingAccount | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [loadedAccount, setLoadedAccount] = useState<{ data: TrainingAccount; includeTrends: boolean } | null>(null);
+  const [failure, setFailure] = useState<{ message: string; includeTrends: boolean } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [deleteTarget, setDeleteTarget] = useState<TrainingAccountSession | null>(null);
   const [deleteNotice, setDeleteNotice] = useState("");
   const accountRequest = useRef<AbortController | null>(null);
+  const scrollRoot = useRef<HTMLElement>(null);
+  const lastScrollTop = useRef(0);
   const deleteTrigger = useRef<HTMLButtonElement | null>(null);
   const historyTab = useRef<HTMLButtonElement | null>(null);
+  const includeTrends = tab === "history";
+  const account = loadedAccount?.data;
+  const error = failure?.includeTrends === includeTrends ? failure.message : null;
+
+  useLayoutEffect(() => {
+    if (active && scrollRoot.current) scrollRoot.current.scrollTop = lastScrollTop.current;
+  }, [active]);
 
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
     accountRequest.current = controller;
-    void fetchTrainingAccount(controller.signal).then((result) => {
+    void fetchTrainingAccount(controller.signal, includeTrends).then((result) => {
       if (controller.signal.aborted) return;
-      setAccount(result);
-      setError(null);
+      setLoadedAccount({ data: result, includeTrends });
+      setFailure(null);
     }).catch((caught: unknown) => {
       if (controller.signal.aborted) return;
       const fallback = "读取训练账户失败，请重试。";
-      setError(caught instanceof Error && !(caught instanceof TypeError || caught instanceof SyntaxError)
-        ? caught.message || fallback : fallback);
+      setFailure({ includeTrends, message: caught instanceof Error && !(caught instanceof TypeError || caught instanceof SyntaxError)
+        ? caught.message || fallback : fallback });
     });
     return () => {
       controller.abort();
       if (accountRequest.current === controller) accountRequest.current = null;
     };
-  }, [active, attempt]);
+  }, [active, attempt, includeTrends]);
 
   useEffect(() => {
     if (deleteTarget || !deleteTrigger.current) return;
@@ -494,13 +574,26 @@ export default function TrainingAccountPage({ active, onOpenReplay, onStartRepla
 
   const applyDeletion = (sessionId: string, drawingsFailed: boolean) => {
     accountRequest.current?.abort();
-    setAccount((current) => current && {
-      sessions: current.sessions.filter((session) => session.id !== sessionId),
-      notes: current.notes.filter((note) => note.session_id !== sessionId),
+    setLoadedAccount((current) => current && {
+      ...current,
+      data: {
+        sessions: current.data.sessions.filter((session) => session.id !== sessionId),
+        notes: current.data.notes.filter((note) => note.session_id !== sessionId),
+      },
     });
     setDeleteTarget(null);
     setDeleteNotice(drawingsFailed ? "场次已删除，浏览器中的绘图清理失败。" : "已删除这局盲测记录。");
     setAttempt((current) => current + 1);
+  };
+
+  const scrollToTop = () => {
+    lastScrollTop.current = 0;
+    if (scrollRoot.current) scrollRoot.current.scrollTop = 0;
+  };
+
+  const selectTab = (next: Tab) => {
+    if (next === "overview" && next !== tab) scrollToTop();
+    setTab(next);
   };
 
   const changeTabByKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -514,7 +607,7 @@ export default function TrainingAccountPage({ active, onOpenReplay, onStartRepla
       default: return;
     }
     event.preventDefault();
-    setTab(tabs[next].value);
+    selectTab(tabs[next].value);
     event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
   };
 
@@ -523,7 +616,8 @@ export default function TrainingAccountPage({ active, onOpenReplay, onStartRepla
   const notes = account?.notes.filter((note) => period === "all" || sessionsById.has(note.session_id)) ?? [];
 
   return (
-    <section className="training-account" hidden={!active} aria-label="盲测">
+    <section className="training-account" ref={scrollRoot} hidden={!active} aria-label="盲测"
+      onScroll={(event) => { if (active) lastScrollTop.current = event.currentTarget.scrollTop; }}>
       <div className="training-account-content">
         <div className="training-account-toolbar">
           <div className="training-account-tabs" role="tablist" aria-label="盲测统计视图" onKeyDown={changeTabByKey}>
@@ -531,7 +625,7 @@ export default function TrainingAccountPage({ active, onOpenReplay, onStartRepla
               <button type="button" key={item.value} role="tab" id={`${id}-${item.value}`}
                 aria-selected={tab === item.value} aria-controls={`${id}-${item.value}-panel`}
                 ref={item.value === "history" ? historyTab : undefined}
-                tabIndex={tab === item.value ? 0 : -1} onClick={() => setTab(item.value)}>
+                tabIndex={tab === item.value ? 0 : -1} onClick={() => selectTab(item.value)}>
                 {item.label}
               </button>
             ))}
@@ -540,7 +634,10 @@ export default function TrainingAccountPage({ active, onOpenReplay, onStartRepla
             {deleteNotice && <span className="training-account-secondary" role="status">{deleteNotice}</span>}
             <label className="training-account-period">
               训练周期
-              <select value={period} onChange={(event) => setPeriod(event.target.value as BlindReplayPeriod | "all")}>
+              <select value={period} onChange={(event) => {
+                if (tab === "overview") scrollToTop();
+                setPeriod(event.target.value as BlindReplayPeriod | "all");
+              }}>
                 <option value="all">全部</option>
                 {Object.entries(trainingPeriods).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
               </select>
@@ -556,12 +653,16 @@ export default function TrainingAccountPage({ active, onOpenReplay, onStartRepla
             {tab === item.value && (error ? (
               <div className="training-account-message" role="alert">
                 <p>{error}</p>
-                <button type="button" onClick={() => { setError(null); setAttempt((current) => current + 1); }}>重试</button>
+                <button type="button" onClick={() => { setFailure(null); setAttempt((current) => current + 1); }}>重试</button>
               </div>
             ) : !account ? <p className="training-account-message" role="status">正在读取训练账户…</p>
-              : tab === "overview" ? <Overview sessions={sessions} sample={sample} onSelectSample={setSample} onOpenReplay={onOpenReplay} />
-                : tab === "history" ? <History sessions={sessions} filters={filters} onFilter={setFilters}
-                    onOpenReplay={onOpenReplay} onDeleteReplay={openDeleteDialog} />
+              : tab === "overview" ? <Overview sessions={sessions} period={period} sample={sample} active={active} scrollRoot={scrollRoot}
+                onSelectSample={(next) => { scrollToTop(); setSample(next); }} onOpenReplay={onOpenReplay} />
+                : tab === "history" ? <>
+                    {!loadedAccount?.includeTrends && <p className="training-account-inline-empty" role="status">正在读取场次走势…</p>}
+                    <History sessions={sessions} filters={filters} onFilter={setFilters}
+                      onOpenReplay={onOpenReplay} onDeleteReplay={openDeleteDialog} />
+                  </>
                   : <Notes notes={notes} sessions={sessionsById} chartPeriod={chartPeriod}
                     onChangePeriod={setChartPeriod} onOpenReplay={onOpenReplay} />)}
           </div>

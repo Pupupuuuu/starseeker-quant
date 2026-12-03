@@ -39,12 +39,13 @@ type ReplayChartProps = {
   note?: TrainingNote;
   noteDate?: string;
   onClearNote?: () => void;
+  onSettled?: (settled: boolean) => void;
 };
 
 export default function ReplayChart({
   session, period, dataRevision, chartCache, availablePeriods, focused, periodControls, layoutControls, statisticsControl,
   drawingDateMapping, drawingCalendarError, onRetryDrawingCalendar,
-  onNoteBar, note, noteDate, onClearNote,
+  onNoteBar, note, noteDate, onClearNote, onSettled,
 }: ReplayChartProps) {
   const { symbol, id } = session;
   const independent = Boolean(session.test_period);
@@ -99,8 +100,12 @@ export default function ReplayChart({
   }, [pickingNote]);
 
   const movingAverages = useMovingAverages(
-    available ? symbol : undefined, closedRows, String(dataRevision), id, period, { ...cutoff, forming, cache: chartCache },
+    // 冷切周期时先取得 K 线首批历史，避免单独为最近一次推进的增量查询均线。
+    available && history.hasInitialPage ? symbol : undefined, closedRows, String(dataRevision), id, period,
+    { ...cutoff, forming, cache: chartCache },
   );
+  const settled = !history.loading && !history.loadingEarlier && !history.error && !movingAverages.loading;
+  useEffect(() => { onSettled?.(settled); }, [onSettled, settled]);
   const pointedIndex = infoDate ? dates.indexOf(infoDate) : -1;
   const infoIndex = pointedIndex >= range.startIndex && pointedIndex <= range.endIndex ? pointedIndex
     : Math.min(range.endIndex, rows.length - 1);
@@ -115,15 +120,17 @@ export default function ReplayChart({
   const tradeSide = selectedFill?.side ?? "sell";
   // 买点追踪的是实际买入批次，始终使用先进先出配对。
   const detailMode = tradeSide === "buy" ? "fifo" : profitMode;
-  const tradeProfit = useMemo(() => calculateReplayProfit(orders, detailMode, session.price, period),
-    [orders, detailMode, session.price, period]);
+  // 未选中成交时不需要构造完整的 FIFO/均价明细；推进只更新图表和标记。
+  const tradeProfit = useMemo(() => selectedFill
+    ? calculateReplayProfit(orders, detailMode, session.price, period) : null,
+    [selectedFill, orders, detailMode, session.price, period]);
   // 收盘出现 T 时，保留开盘时已选的那笔成交。
   const selectedTrade = selectedFill && tradeMarks.find((mark) => {
     const fill = mark[selectedFill.side];
     return fill && replayFillId(fill) === selectedFill.id;
   });
-  const matchesByFill = tradeSide === "buy" ? tradeProfit.byBuyId : tradeProfit.bySellId;
-  const profitRows = selectedFill ? matchesByFill.get(selectedFill.id) ?? [] : [];
+  const matchesByFill = tradeSide === "buy" ? tradeProfit?.byBuyId : tradeProfit?.bySellId;
+  const profitRows = selectedFill && matchesByFill ? matchesByFill.get(selectedFill.id) ?? [] : [];
   const activeRow = profitRows.find(({ id }) => id === selectedProfitRow);
   const bands = activeRow ? [activeRow] : profitRows;
   const priceTone = session.previous_close === null || session.price === session.previous_close
@@ -231,7 +238,7 @@ export default function ReplayChart({
           }}
           {...drawing.chartProps}
         />
-        {selectedTrade && <ReplayTradeProfitPanel
+        {selectedTrade && tradeProfit && <ReplayTradeProfitPanel
           selectedDate={selectedTrade.date} side={tradeSide} mode={detailMode} fill={selectedTrade[tradeSide]}
           rows={profitRows} activeRow={activeRow?.id ?? null}
           onActiveRow={setSelectedProfitRow} onClose={() => selectTrade(null)} summary={tradeProfit}

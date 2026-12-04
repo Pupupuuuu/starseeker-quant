@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from bisect import bisect_right
 from collections import OrderedDict
 from collections.abc import Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from heapq import merge
 from itertools import groupby
 from threading import Lock
@@ -13,8 +14,8 @@ from app.services.intraday_service import (
     DatabaseMinutes, IntradayDataUnavailableError, IntradayService, IntradaySourceChangedError, database_minutes,
 )
 from app.services.replay_timeline import (
-    MINUTE_PERIODS, MinutePeriod, ReplayEvent, ReplayPeriod, chart_minute_bar, day_events,
-    first_minute_bar, has_minute_session, project_day,
+    MINUTE_PERIODS, MinutePeriod, MinuteSession, ReplayEvent, ReplayPeriod, chart_minute_bar, day_events,
+    first_minute_bar, has_minute_session, prepare_minute_session, project_day,
 )
 
 
@@ -26,17 +27,50 @@ class ReplayMarketDay:
     interval: MinutePeriod = "1min"
     source_version: str | None = None
     source_changed: bool = False
+    _decision_positions: dict[tuple[ReplayPeriod, bool], tuple[int, ...]] = field(
+        default_factory=dict, init=False, repr=False, compare=False,
+    )
 
     @property
     def periods(self) -> tuple[ReplayPeriod, ...]:
         return self.events[0].periods if self.events else ("daily",)
 
-    def projection(self, period: ReplayPeriod, through: ReplayEvent) -> dict[str, Any]:
-        rows, forming, opening = project_day(period, self.row, self.minutes, through, interval=self.interval)
+    def next_decision_position(self, after: int, period: ReplayPeriod, *, close_only: bool) -> int | None:
+        key = (period, close_only)
+        if key not in self._decision_positions:
+            self._decision_positions[key] = tuple(
+                index for index, event in enumerate(self.events)
+                if (period in event.periods and (not close_only or event.phase == "close"))
+                or "daily" in event.periods
+            )
+        candidates = self._decision_positions[key]
+        offset = bisect_right(candidates, after)
+        return candidates[offset] if offset < len(candidates) else None
+
+    def projection(
+        self, period: ReplayPeriod, through: ReplayEvent, *, minute_session: MinuteSession | None = None,
+    ) -> dict[str, Any]:
+        if period != "daily" and period not in self.periods:
+            return {"rows": [], "forming": None, "opening": None}
+        rows, forming, opening = project_day(
+            period, self.row, self.minutes, through, interval=self.interval, minute_session=minute_session,
+        )
         if period == "daily" and rows:
             # 收盘归档用入库日线量额和指标，盘中量额来自分钟记录。
             rows = [self.row]
         return {"rows": rows, "forming": forming, "opening": opening}
+
+    def projections(
+        self, periods: tuple[ReplayPeriod, ...], through: ReplayEvent,
+    ) -> dict[ReplayPeriod, dict[str, Any]]:
+        applicable = tuple(period for period in periods if period == "daily" or period in self.periods)
+        if not applicable:
+            return {}
+        minute_session = prepare_minute_session(self.minutes, self.row["date"], interval=self.interval)
+        return {
+            period: self.projection(period, through, minute_session=minute_session)
+            for period in applicable
+        }
 
 
 class ReplayMarket:
@@ -96,12 +130,14 @@ class ReplayMarket:
         row: dict[str, Any], candidates: list[dict[str, Any]], period: MinutePeriod, version: str,
         source_changed: bool = False,
     ) -> ReplayMarketDay | None:
-        if has_minute_session(candidates, interval=period, day=row["date"]) and (
+        minute_session = prepare_minute_session(candidates, row["date"], interval=period)
+        if minute_session.rows and (
             abs(candidates[0]["open"] - row["open"]) < 0.000001
             and abs(candidates[-1]["close"] - row["close"]) < 0.000001
         ):
             return ReplayMarketDay(
-                row, candidates, day_events(row, candidates, interval=period), period, version, source_changed,
+                row, candidates, day_events(row, candidates, interval=period, minute_session=minute_session),
+                period, version, source_changed,
             )
         return None
 

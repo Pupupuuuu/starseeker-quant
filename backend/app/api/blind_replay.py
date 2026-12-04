@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from decimal import Decimal
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
@@ -20,6 +21,7 @@ from app.services.replay_timeline import ReplayPeriod
 
 router = APIRouter(prefix="/api/blind-replay", tags=["blind-replay"])
 service = BlindReplayService()
+logger = logging.getLogger(__name__)
 
 
 class BlindReplayStart(BaseModel):
@@ -54,6 +56,7 @@ def _errors() -> Iterator[None]:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except (DetailDataUnavailableError, IntradayDataUnavailableError) as exc:
+        logger.warning("匿名盲测读取本地行情失败", exc_info=True)
         raise HTTPException(status_code=503, detail="无法读取本局所需的本地行情。") from exc
     except ReplayStorageUnavailableError as exc:
         raise HTTPException(status_code=503, detail="无法读取或保存匿名盲测记录。") from exc

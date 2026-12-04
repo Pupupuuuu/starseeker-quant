@@ -691,7 +691,7 @@ function ReplaySessionPanel({ replay, session, name, dialog, onDialogChange: set
 }) {
   const independent = Boolean(session.test_period);
   const [presets, setPresets] = useState(() => readReplayOrderPresets(independent));
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(independent && session.phase === "ready");
   const completed = session.status !== "active";
   const busy = Boolean(replay.pending);
   const conditions = session.conditional_orders ?? [];

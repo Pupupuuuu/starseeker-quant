@@ -18,10 +18,11 @@ _LOCK_RETRY_DELAYS = (0.05, 0.1, 0.2)
 _LOCK_ERRORS = ("could not set lock", "conflicting lock", "being used by another process", "另一个程序正在使用此文件")
 
 
-def connect_market_database(path: Path, *, read_only: bool = False) -> duckdb.DuckDBPyConnection:
+def connect_market_database(path: Path) -> duckdb.DuckDBPyConnection:
+    # DuckDB 要求进程内同时打开同一文件的连接使用相同配置，包括日线查询和导入。
     for delay in (*_LOCK_RETRY_DELAYS, None):
         try:
-            return duckdb.connect(str(path.resolve()), read_only=read_only)
+            return duckdb.connect(str(path.resolve()))
         except duckdb.IOException as exc:
             if not any(message in str(exc).lower() for message in _LOCK_ERRORS):
                 raise
@@ -74,7 +75,7 @@ def imported_minute_versions(
 def daily_source(legacy: Path | None) -> tuple[Path | None, str | None]:
     database = market_database_path()
     if database is not None and database.is_file():
-        with connect_market_database(database, read_only=True) as connection:
+        with connect_market_database(database) as connection:
             version = imported_version(connection, "daily")
         if version is not None:
             return database, version
@@ -85,7 +86,7 @@ def daily_source(legacy: Path | None) -> tuple[Path | None, str | None]:
 def connect_daily(path: Path | str) -> Iterator[duckdb.DuckDBPyConnection]:
     path = Path(path)
     database = path.suffix == ".duckdb"
-    with (connect_market_database(path, read_only=True) if database else duckdb.connect()) as connection:
+    with (connect_market_database(path) if database else duckdb.connect()) as connection:
         if not database:
             connection.read_parquet(str(path)).create_view("daily_bars")
         yield connection

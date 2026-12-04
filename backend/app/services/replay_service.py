@@ -1358,8 +1358,11 @@ def _advance_timeline(
     def publish() -> None:
         event = day.events[position]
         versions = _day_versions(state, day.row["date"])
+        projections = day.projections(("daily",) if legacy else PERIODS, event)
         for name in ("daily",) if legacy else PERIODS:
-            projection = day.projection(name, event)
+            projection = projections.get(name)
+            if projection is None:
+                continue
             if name == "daily":
                 rows = projection["rows"] if state.row_index > previous_closed_index else []
             else:
@@ -1375,13 +1378,7 @@ def _advance_timeline(
     remaining = 1 if close_only else steps
     while remaining:
         active_period = period if period in day.periods else "daily"
-        target = next((
-            index for index in range(position + 1, len(day.events))
-            if (
-                active_period in day.events[index].periods
-                and (not close_only or day.events[index].phase == "close")
-            ) or "daily" in day.events[index].periods
-        ), None)
+        target = day.next_decision_position(position, active_period, close_only=close_only)
         if target is None:
             if pending_update:
                 publish()

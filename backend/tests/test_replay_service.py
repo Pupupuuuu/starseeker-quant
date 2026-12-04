@@ -22,9 +22,10 @@ from app.api.replay import (
 from app.core.config import market_database_path
 from app.services.detail_service import DetailSnapshotChangedError
 from app.services.detail_snapshot import _snapshot
+from app.services.market_source import connect_daily
 from app.services.replay_market import ReplayMarketDay, replay_market
 from app.services.replay_service import ReplayService
-from app.services.replay_timeline import CALENDAR_PERIODS, PERIODS, day_events
+from app.services.replay_timeline import CALENDAR_PERIODS, PERIODS, day_events, prepare_minute_session
 
 
 class ReplayServiceTest(unittest.TestCase):
@@ -762,6 +763,23 @@ class ReplayServiceTest(unittest.TestCase):
             self.assertEqual((next_day["available_periods"], next_day["sellable_shares"]), (["daily", *CALENDAR_PERIODS], 400))
             self.assertEqual(next_day["next_period_delays"], {"daily": 14400})
 
+    def test_advance_can_read_minute_data_while_daily_connection_is_open(self) -> None:
+        trade_day = self.snapshot.dates[1]
+        self._minute_database({"60min": [
+            (trade_day, clock, 11, 12, 11, 12)
+            for clock in ("10:00", "11:00", "12:00", "14:00", "15:00")
+        ]})
+        ready = self._start(self.start_day)
+
+        # 模拟均线或日线图仍在读取同一行情库。
+        with connect_daily(market_database_path()):
+            opening = self._action(ready, "advance", interval="60min")
+            first_close = self._action(opening, "advance_close", interval="60min")
+
+        self.assertEqual(opening["timestamp"], f"{trade_day}T09:30:00")
+        self.assertEqual(first_close["timestamp"], f"{trade_day}T10:00:00")
+        self.assertEqual(first_close["revision"], ready["revision"] + 2)
+
     def test_only_60min_source_uses_replay_clock_and_keeps_chart_labels(self) -> None:
         previous_day, trade_day, next_day = self.snapshot.dates
         clocks = ("10:00", "11:00", "12:00", "14:00", "15:00")
@@ -1125,6 +1143,60 @@ class ReplayServiceTest(unittest.TestCase):
         self.assertEqual((closed["revision"], closed["date"], closed["phase"]), (3, "2020-01-06", "close"))
         self.assertEqual((closed["previous_close"], closed["price"], closed["sellable_shares"]), (12.0, 14.0, 0))
         self.assertEqual(closed["orders"], bought["orders"])
+
+    def test_decision_index_matches_existing_predicate_for_minute_and_daily_fallback(self) -> None:
+        trade_day = str(self.snapshot.dates[-1])
+        minute_rows = []
+        for start in ("09:30", "13:00"):
+            anchor = datetime.fromisoformat(f"{trade_day}T{start}")
+            for minute in range(1, 121):
+                minute_rows.append({
+                    "timestamp": (anchor + timedelta(minutes=minute)).isoformat(),
+                    "open": 10, "high": 11, "low": 9, "close": 10, "volume": 1, "amount": 10,
+                })
+        row = {**self.snapshot.rows[-1], "open": 10, "close": 10}
+        minute_day = ReplayMarketDay(row, minute_rows, day_events(row, minute_rows))
+        daily_day = ReplayMarketDay(row, [], day_events(row, []))
+
+        for day in (minute_day, daily_day):
+            for period in PERIODS:
+                for close_only in (False, True):
+                    for after in range(-1, len(day.events)):
+                        expected = next((
+                            index for index in range(after + 1, len(day.events))
+                            if (period in day.events[index].periods
+                                and (not close_only or day.events[index].phase == "close"))
+                            or "daily" in day.events[index].periods
+                        ), None)
+                        self.assertEqual(
+                            day.next_decision_position(after, period, close_only=close_only), expected,
+                            (day.interval, period, close_only, after),
+                        )
+
+    def test_timeline_publish_reuses_one_validated_minute_session(self) -> None:
+        trade_day = str(self.snapshot.dates[1])
+        minute_rows = []
+        for start in ("09:30", "13:00"):
+            anchor = datetime.fromisoformat(f"{trade_day}T{start}")
+            for minute in range(1, 121):
+                minute_rows.append({
+                    "timestamp": (anchor + timedelta(minutes=minute)).isoformat(),
+                    "open": 11, "high": 12, "low": 10, "close": 12, "volume": 1, "amount": 11,
+                })
+        row = self.snapshot.rows[1]
+        day = ReplayMarketDay(row, minute_rows, day_events(row, minute_rows))
+        ready = self._start(self.start_day)
+
+        with patch("app.services.replay_service._market_day", return_value=day), patch(
+            "app.services.replay_market.prepare_minute_session", wraps=prepare_minute_session,
+        ) as prepare:
+            opening = self._action(ready, "advance", interval="daily")
+
+        self.assertEqual(prepare.call_count, 1)
+        self.assertEqual(set(opening["chart_updates"]), set(PERIODS))
+        self.assertEqual(
+            [len(opening["chart_updates"][period]["rows"]) for period in PERIODS], [0] * len(PERIODS),
+        )
 
     def test_numeric_stride_counts_close_pairs_then_a_single_phase(self) -> None:
         ready = self._start(self.start_day)

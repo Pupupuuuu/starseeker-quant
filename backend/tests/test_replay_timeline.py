@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import unittest
 from datetime import datetime, timedelta
+from unittest.mock import patch
 
 from app.services.replay_timeline import (
     MINUTE_PERIODS, PERIODS, ReplayEvent, chart_minute_bar, day_events, event_key, has_minute_session,
-    project_day, trade_bar_date, trading_seconds_between,
+    prepare_minute_session, project_day, trade_bar_date, trading_seconds_between,
 )
 
 
@@ -108,6 +109,29 @@ class ReplayTimelineTest(unittest.TestCase):
             self.assertEqual(sum(row["volume_shares"] for row in rows), 49_000)
             self.assertIsNone(forming)
             self.assertIsNone(short_line)
+
+    def test_projection_reuses_validated_minute_session_and_skips_inapplicable_periods(self) -> None:
+        expected = {
+            period: project_day(period, self.daily, self.minutes, self.events[-1])
+            for period in PERIODS
+        }
+        with patch(
+            "app.services.replay_timeline.prepare_minute_session", wraps=prepare_minute_session,
+        ) as prepare:
+            session = prepare(self.minutes, DAY)
+            actual = {
+                period: project_day(period, self.daily, self.minutes, self.events[-1], minute_session=session)
+                for period in PERIODS
+            }
+            self.assertEqual(prepare.call_count, 1)
+        self.assertEqual(actual, expected)
+
+        with patch("app.services.replay_timeline.prepare_minute_session") as prepare:
+            self.assertEqual(
+                project_day("1min", self.daily, self.minutes, self.events[-1], interval="5min"),
+                ([], None, None),
+            )
+            prepare.assert_not_called()
 
     def test_complete_minutes_without_opening_snapshot_keep_intraday_projection(self) -> None:
         minutes = self.minutes[1:]

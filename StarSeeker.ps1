@@ -1,7 +1,8 @@
 ﻿[CmdletBinding()]
 param (
     [ValidateSet('start', 'stop')]
-    [string]$Action = 'start'
+    [string]$Action = 'start',
+    [switch]$NoBrowser
 )
 
 $ErrorActionPreference = 'Stop'
@@ -298,6 +299,10 @@ function Start-Application {
     }
 
     if (-not $apiReady) {
+        if (-not $env:UV_PROJECT_ENVIRONMENT) {
+            # 后端可执行文件放在用户目录，避免继承工作区的低完整性标签。
+            $env:UV_PROJECT_ENVIRONMENT = Join-Path $StateRoot 'backend-venv'
+        }
         Write-Host '正在按 uv.lock 准备后端依赖（首次运行可能需要下载 Python 和依赖包）……'
         Invoke-CheckedCommand -Tool ([PSCustomObject]@{ Path = $uvPath; Prefix = @() }) `
             -Arguments @('sync', '--locked') -WorkingDirectory $BackendRoot -Name 'uv sync'
@@ -351,11 +356,13 @@ function Start-Application {
     }
 
     Save-LauncherState
-    try {
-        Start-Process -FilePath $FrontendUrl | Out-Null
-    }
-    catch {
-        Write-Host "无法自动打开浏览器，请手动访问 $FrontendUrl" -ForegroundColor Yellow
+    if (-not $NoBrowser) {
+        try {
+            Start-Process -FilePath $FrontendUrl | Out-Null
+        }
+        catch {
+            Write-Host "无法自动打开浏览器，请手动访问 $FrontendUrl" -ForegroundColor Yellow
+        }
     }
     Write-Host "觅星量化已启动：$FrontendUrl" -ForegroundColor Green
     Write-Host "关闭服务：双击“关闭觅星量化.cmd”。"

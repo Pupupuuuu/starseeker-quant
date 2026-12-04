@@ -69,6 +69,12 @@ class ReplayEvent:
         return event_key(self.timestamp, self.phase)
 
 
+@dataclass(frozen=True)
+class MinuteSession:
+    opening_snapshot: dict | None
+    rows: list[dict]
+
+
 def _iso_timestamp(timestamp: str | datetime) -> str:
     return timestamp.isoformat() if isinstance(timestamp, datetime) else timestamp
 
@@ -88,18 +94,18 @@ def timeline_periods(interval: MinutePeriod) -> tuple[ReplayPeriod, ...]:
     return ("daily", *MINUTE_PERIODS[MINUTE_PERIODS.index(interval):])
 
 
-def _minute_session(
+def prepare_minute_session(
     minute_rows: list[dict], day: str | None = None, *, interval: MinutePeriod = "1min",
-) -> tuple[dict | None, list[dict]] | None:
+) -> MinuteSession:
     clocks = tuple(_chart_clock(interval, close) for close in _PERIOD_CLOSES[interval])
     if len(minute_rows) < len(clocks):
-        return None
+        return MinuteSession(None, [])
 
     rows_by_timestamp = {}
     for row in minute_rows:
         timestamp = row.get("timestamp")
         if not isinstance(timestamp, (str, datetime)):
-            return None
+            return MinuteSession(None, [])
         rows_by_timestamp[_iso_timestamp(timestamp)] = row
 
     if day is None:
@@ -110,12 +116,12 @@ def _minute_session(
     if len(minute_rows) != len(timestamps) + int(opening is not None) or any(
         timestamp not in rows_by_timestamp for timestamp in timestamps
     ):
-        return None
-    return opening, [rows_by_timestamp[timestamp] for timestamp in timestamps]
+        return MinuteSession(None, [])
+    return MinuteSession(opening, [rows_by_timestamp[timestamp] for timestamp in timestamps])
 
 
 def has_minute_session(minute_rows: list[dict], *, interval: MinutePeriod = "1min", day: str | None = None) -> bool:
-    return _minute_session(minute_rows, day, interval=interval) is not None
+    return bool(prepare_minute_session(minute_rows, day, interval=interval).rows)
 
 
 _PERIOD_EVENT_KEYS = {
@@ -132,17 +138,20 @@ _EVENT_PERIODS = {
 }
 
 
-def day_events(daily_row: dict, minute_rows: list[dict], *, interval: MinutePeriod = "1min") -> list[ReplayEvent]:
+def day_events(
+    daily_row: dict, minute_rows: list[dict], *, interval: MinutePeriod = "1min",
+    minute_session: MinuteSession | None = None,
+) -> list[ReplayEvent]:
     day = str(daily_row["date"])
-    session = _minute_session(minute_rows, day, interval=interval)
-    if session is None:
+    session = minute_session or prepare_minute_session(minute_rows, day, interval=interval)
+    if not session.rows:
         return [
             ReplayEvent(f"{day}T{_MARKET_OPEN}", "open", float(daily_row["open"]), ("daily",)),
             ReplayEvent(f"{day}T{_MARKET_CLOSE}", "close", float(daily_row["close"]), ("daily",),
                         daily_row.get("high"), daily_row.get("low")),
         ]
 
-    opening_snapshot, rows = session
+    opening_snapshot, rows = session.opening_snapshot, session.rows
     opening_price = (opening_snapshot if opening_snapshot is not None else rows[0])["open"]
     available = timeline_periods(interval)
     events = []
@@ -251,20 +260,21 @@ def project_day(
     through: ReplayEvent,
     *,
     interval: MinutePeriod = "1min",
+    minute_session: MinuteSession | None = None,
 ) -> tuple[list[dict], dict | None, dict | None]:
     day = str(daily_row["date"])
     through_key = through.key
-    session = _minute_session(minute_rows, day, interval=interval)
-    if session is None:
+    if period != "daily" and period not in timeline_periods(interval):
+        return [], None, None
+    session = minute_session or prepare_minute_session(minute_rows, day, interval=interval)
+    if not session.rows:
         if period != "daily" or through_key < event_key(f"{day}T{_MARKET_OPEN}", "open"):
             return [], None, None
         if through_key >= event_key(f"{day}T{_MARKET_CLOSE}", "close"):
             return [{**_INDICATOR_DEFAULTS, **daily_row, "date": day}], None, None
         return [], None, {"date": day, "price": float(daily_row["open"])}
 
-    if period not in timeline_periods(interval):
-        return [], None, None
-    opening_snapshot, minutes = session
+    opening_snapshot, minutes = session.opening_snapshot, session.rows
     closes = _PERIOD_CLOSES[interval]
     closed_bars = []
     start = 0

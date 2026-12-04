@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from threading import Lock
 from time import sleep
 
 import duckdb
@@ -14,15 +15,18 @@ class MarketDatabaseBusyError(RuntimeError):
     """本地行情库的文件锁暂时无法取得。"""
 
 
+_MARKET_OPEN_LOCK = Lock()
 _LOCK_RETRY_DELAYS = (0.05, 0.1, 0.2)
 _LOCK_ERRORS = ("could not set lock", "conflicting lock", "being used by another process", "另一个程序正在使用此文件")
 
 
 def connect_market_database(path: Path) -> duckdb.DuckDBPyConnection:
-    # DuckDB 要求进程内同时打开同一文件的连接使用相同配置，包括日线查询和导入。
+    resolved_path = str(path.resolve())
     for delay in (*_LOCK_RETRY_DELAYS, None):
         try:
-            return duckdb.connect(str(path.resolve()))
+            # DuckDB 1.5.6 在最后一个连接关闭时并发开库可能发生句柄冲突。
+            with _MARKET_OPEN_LOCK:
+                return duckdb.connect(resolved_path)
         except duckdb.IOException as exc:
             if not any(message in str(exc).lower() for message in _LOCK_ERRORS):
                 raise

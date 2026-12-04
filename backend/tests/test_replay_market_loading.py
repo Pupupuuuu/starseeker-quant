@@ -10,7 +10,7 @@ from app.core.config import MarketLibraries, MarketLibrary, use_market_libraries
 from app.services.detail_snapshot import DetailSnapshotCache, _source_version
 from app.services.intraday_service import DatabaseMinutes, IntradayService, _MARKET_COLUMNS, _ROW_COLUMNS
 from app.services.market_import import _SCHEMA
-from app.services.market_source import connect_market_database
+from app.services.market_source import _MARKET_OPEN_LOCK, connect_market_database
 from app.services.replay_market import ReplayMarket
 from app.services.replay_timeline import MINUTE_PERIODS
 
@@ -40,6 +40,18 @@ class ReplayMarketLoadingTest(unittest.TestCase):
                 FROM range(1, 121) AS minute_offset(n), unnest([TIME '09:30', TIME '13:00']) AS session(start),
                      LATERAL (SELECT (?::DATE + start) + n * INTERVAL '1 minute' AS ts)
             """, [self.symbol, self.day])
+
+    def test_market_lock_only_covers_opening_a_connection(self) -> None:
+        original_connect = duckdb.connect
+
+        def connect_while_locked(path):
+            self.assertTrue(_MARKET_OPEN_LOCK.locked())
+            return original_connect(path)
+
+        with patch("app.services.market_source.duckdb.connect", side_effect=connect_while_locked):
+            with connect_market_database(self.database) as connection:
+                self.assertFalse(_MARKET_OPEN_LOCK.locked())
+                self.assertEqual(connection.execute("SELECT COUNT(*) FROM daily_bars").fetchone(), (1,))
 
     def test_bulk_minutes_uses_one_connection_and_honors_native_and_legacy_precedence(self) -> None:
         legacy_periods = ("1min", "5min", "15min")

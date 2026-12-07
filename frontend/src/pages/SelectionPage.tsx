@@ -54,6 +54,19 @@ function defaultRange(): { start: string; end: string } {
   return { start: `${year}-01-01`, end: `${year}-12-31` };
 }
 
+function SelectionDateField({ label, value, onChange }: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="selection-field selection-date-field">
+      <input type="date" aria-label={label} value={value} onChange={(event) => onChange(event.target.value)} required />
+      {!value && <span className="selection-date-placeholder" aria-hidden="true">{label}</span>}
+    </label>
+  );
+}
+
 function makeKey(): string {
   return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
 }
@@ -514,15 +527,9 @@ export default function SelectionPage({ active, onOpenDetail }: {
             </div>
             {datePreset === "custom" ? (
               <div className="selection-custom-date-range">
-                <label className="selection-field">
-                  <span>开始日期</span>
-                  <input type="date" value={startDate} onChange={(event) => { setStartDate(event.target.value); setRun(null); }} required />
-                </label>
-                <span className="selection-date-separator">至</span>
-                <label className="selection-field">
-                  <span>结束日期</span>
-                  <input type="date" value={endDate} onChange={(event) => { setEndDate(event.target.value); setRun(null); }} required />
-                </label>
+                <SelectionDateField label="开始日期" value={startDate} onChange={(value) => { setStartDate(value); setRun(null); }} />
+                <span className="selection-date-separator" aria-hidden="true">-</span>
+                <SelectionDateField label="结束日期" value={endDate} onChange={(value) => { setEndDate(value); setRun(null); }} />
               </div>
             ) : null}
             <span className="selection-date-hint">仅使用当时已经收盘的 K 线</span>
@@ -538,11 +545,10 @@ export default function SelectionPage({ active, onOpenDetail }: {
               const expandedIsCustom = expandedDefinition?.kind === "custom";
               const expandedIsSma = expandedDefinition?.kind === "fixed" && expandedDefinition.indicator?.startsWith("sma");
               return (
-                <section className={`selection-condition-zone is-${side}`} key={side} aria-label={side === "start" ? "开始条件" : "结束条件"}>
+                <section className={`selection-condition-zone is-${side}`} key={side} aria-labelledby={`selection-${side}-title`}>
                   <div className="selection-zone-heading">
                     <div>
-                      <span className={`selection-zone-mark is-${side}`}>{side === "start" ? "开始" : "结束"}</span>
-                      <strong>{side === "start" ? "起始条件" : "收束条件"}</strong>
+                      <strong id={`selection-${side}-title`}>{side === "start" ? "起始条件" : "收束条件"}</strong>
                       <small>{conditions.length ? "所有条件都满足时触发 · 双击标签设置" : side === "start" ? "至少添加一个条件" : ""}</small>
                     </div>
                     <button className="selection-inline-button" type="button" onClick={() => { setTargetSide(side); setEditor(null); setModalOpen(true); }}>

@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$OutputDirectory,
-    [switch]$Archive
+    [switch]$Archive,
+    [string]$PackageManifest
 )
 
 $ErrorActionPreference = 'Stop'
@@ -14,7 +15,8 @@ if ($env:OS -ne 'Windows_NT') {
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $backend = Join-Path $projectRoot 'backend'
 $frontend = Join-Path $projectRoot 'frontend'
-$packageFile = Join-Path $PSScriptRoot 'package.json'
+$packageFile = if ($PackageManifest) { (Resolve-Path -LiteralPath $PackageManifest).Path }
+    else { Join-Path $PSScriptRoot 'package.json' }
 $package = Get-Content -LiteralPath $packageFile -Raw | ConvertFrom-Json
 $electronVersion = '45.5.0'
 $electronHash = '20155c8b8aa5b1f575f3757bdf21490e0bac2f19a65a26ce9ba99bcf9f2c69bd'
@@ -35,14 +37,14 @@ if ((Test-Path -LiteralPath $output) -or ($Archive -and (Test-Path -LiteralPath 
     throw "The package destination already exists. Use a new -OutputDirectory or move the previous build first: $output"
 }
 
-$uv = (Get-Command uv -CommandType Application).Source
+$uv = (Get-Command uv -CommandType Application | Select-Object -First 1).Source
 $nodePackageManager = (Get-Content -LiteralPath (Join-Path $frontend 'package.json') -Raw | ConvertFrom-Json).packageManager
-$pnpm = Get-Command pnpm.cmd -CommandType Application -ErrorAction SilentlyContinue
+$pnpm = Get-Command pnpm.cmd -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
 $pnpmPrefix = @()
 if ($pnpm -and ((& $pnpm.Source --version | Out-String).Trim() -eq ($nodePackageManager -replace '^pnpm@', ''))) {
     $pnpmCommand = $pnpm.Source
 } else {
-    $pnpmCommand = (Get-Command npm.cmd -CommandType Application).Source
+    $pnpmCommand = (Get-Command npm.cmd -CommandType Application | Select-Object -First 1).Source
     $pnpmPrefix = @('exec', '--yes', "--package=$nodePackageManager", '--', 'pnpm')
 }
 
@@ -88,7 +90,8 @@ function Get-ElectronArchive {
 $cache = Join-Path (Join-Path $projectRoot '.cache') 'desktop-build'
 New-Item -ItemType Directory -Path $cache, $outputParent -Force | Out-Null
 $scratch = Join-Path $cache ([Guid]::NewGuid().ToString('n'))
-$stagingName = '.starseeker-build-' + [Guid]::NewGuid().ToString('n')
+# 缩短 Windows 打包临时路径，为第三方许可证目录保留空间。
+$stagingName = '.ss-' + [IO.Path]::GetRandomFileName()
 $staging = Join-Path $outputParent $stagingName
 New-Item -ItemType Directory -Path $scratch, $staging | Out-Null
 try {
@@ -135,7 +138,8 @@ try {
     ) $projectRoot
     $desktopApp = Join-Path $staging 'resources/app'
     New-Item -ItemType Directory -Path $desktopApp | Out-Null
-    Copy-Item -LiteralPath $packageFile, (Join-Path $PSScriptRoot 'main.cjs') -Destination $desktopApp
+    Copy-Item -LiteralPath $packageFile -Destination (Join-Path $desktopApp 'package.json')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'main.cjs') -Destination $desktopApp
     Copy-Item -LiteralPath (Join-Path $frontend 'dist') -Destination (Join-Path $desktopApp 'frontend') -Recurse
     Copy-Item -LiteralPath (Join-Path $frozenRoot 'StarSeekerServer') -Destination (Join-Path $desktopApp 'backend') -Recurse
     $desktopExamples = Join-Path $desktopApp 'examples'

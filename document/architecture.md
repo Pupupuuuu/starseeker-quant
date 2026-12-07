@@ -42,6 +42,34 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop\Build-Desktop.ps1 
 
 版本号取自 `desktop/package.json`。默认将应用目录和 ZIP 输出到 `dist/<版本>/`。同版本重打包可用 `-OutputDirectory` 指定一个新的应用目录，ZIP 会输出到该目录的上一级。便携包包含运行所需的前后端和运行环境。
 
+### 便携版发布流程
+
+在 Windows x64 上使用 PowerShell 7，确认 Git、`uv` 和 Node.js 可用。脚本使用当前仓库的 `origin`，通过 Git Credential Manager 已保存的 GitHub 登录读取发布状态和上传附件。
+
+由主 agent 审阅改动、整理更新说明和汇总验收。明确收到发布要求后，常规版本通过验收即可公开。若升级涉及已有数据迁移或使用方式变化，先核对升级安排。
+
+1. 核对计划。脚本默认只预览版本与发布目标。未指定 `-Version` 时，以上一公开正式版为基准将修订号加 1。
+
+   ```powershell
+   pwsh -NoProfile -File .\desktop\Release-Desktop.ps1 -Action Plan
+   ```
+
+2. 构建和验收。从干净的 `main` 工作区在 PowerShell 7 会话中运行下列命令。脚本复用 `Build-Desktop.ps1`，将 ZIP 和校验记录放在 `dist/<版本>/`，打包时沿用当前源码提交。只打包时到此结束。
+
+   ```powershell
+   .\desktop\Release-Desktop.ps1 -Action Build
+   ```
+
+   固定验收包括 ZIP 完整性、包内版本、许可文件、无个人数据，以及从独立解压的副本检查包内后端启动、前端资源和 5 只示例标的。根据本版改动加 `-Check selection` 或 `-Check replay`，两项都需要时用 `-Check selection,replay`。Electron 桌面交互有改动时，还要用隔离副本实际打开窗口检查。
+
+3. 公开发布。根据上一正式版之后的实际改动，在 `.local/` 整理 Markdown 更新说明。脚本复用已验收且与当前提交和检查范围匹配的包，必要时先构建，再提交桌面版本号、推送 `main` 和版本标签。ZIP 上传到 GitHub 草稿，附件大小和 SHA-256 一致后公开发布，最后核对下载链接。
+
+   ```powershell
+   .\desktop\Release-Desktop.ps1 -Action Publish -Version 0.1.2 -NotesPath .\.local\release-0.1.2.md
+   ```
+
+   中途失败时，修正原因后用同一 `-Version` 重跑对应命令。若源码已变更，先移走与旧提交对应的 ZIP 和 `release-state.json`，再重新构建。若 GitHub 草稿中有未传完的 ZIP 或其他附件，先核对并清理后再重试。核对返回的发布页、下载链接和校验值。
+
 ## 代码分工
 
 | 目录 | 职责 |

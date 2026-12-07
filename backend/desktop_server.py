@@ -17,6 +17,7 @@ def _configure_paths(root: Path) -> None:
         "STARSEEKER_WATCHLIST_PATH",
         "STARSEEKER_REPLAY_PATH",
         "STARSEEKER_BLIND_REPLAY_PATH",
+        "STARSEEKER_SELECTION_CONDITIONS_PATH",
     ):
         os.environ.pop(name, None)
     os.environ["STARSEEKER_PORTABLE_ROOT"] = str(root)

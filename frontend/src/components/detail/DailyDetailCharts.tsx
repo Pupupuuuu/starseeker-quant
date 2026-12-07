@@ -4,10 +4,13 @@ import { BarChart, CandlestickChart, LineChart } from "echarts/charts";
 import {
   DataZoomComponent,
   GridComponent,
+  MarkAreaComponent,
+  MarkPointComponent,
 } from "echarts/components";
 import type { EChartsCoreOption } from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
-import { formatNumber } from "../../app/marketFormat";
+import type { DetailSignalRange } from "../../app/detailNavigation";
+import { formatChange, formatNumber, marketChangeClass } from "../../app/marketFormat";
 import type { CalendarBarPeriod, DailyBar, IntradayDetailResponse } from "../../app/detailApi";
 import { periodLabel } from "./chartPanelState";
 import ChartTimeline from "./ChartTimeline";
@@ -18,6 +21,7 @@ import { candleBodyWidth, chartDatesWithOpening, chartIndexAtPixel, chartWindow,
 import { canPlaceDrawingPoint, type DrawingDraft, type DrawingPoint, type SavedDrawing } from "./drawingGeometry";
 import { drawingInputAtDate, type DrawingDatePick } from "./drawingEditing";
 import { detailPlotLayout } from "./detailPlotLayout";
+import { detailSignalsAtDate, projectDetailSignals } from "./detailSignals";
 import { moveDrawing, moveDrawingAnchor } from "./drawingMovement";
 import type { MovingAverageLine } from "./movingAverageSettings";
 import { layoutPriceAxisLabels, nearestPriceLabelCenter, priceAxisConnectorStyle, PRICE_AXIS_LABEL_HEIGHT } from "./priceAxisLabels";
@@ -29,11 +33,12 @@ import {
 } from "./subChartDefinitions";
 
 echarts.use([
-  BarChart, CandlestickChart, LineChart, DataZoomComponent, GridComponent, CanvasRenderer,
+  BarChart, CandlestickChart, LineChart, DataZoomComponent, GridComponent, MarkAreaComponent, MarkPointComponent, CanvasRenderer,
 ]);
 
 type ChartProps = {
   rows: DailyBar[];
+  signalRanges?: DetailSignalRange[];
   intraday?: IntradayDetailResponse["interval"];
   calendarPeriod?: CalendarBarPeriod;
   formatDay?: (date: string) => string;
@@ -161,12 +166,45 @@ function activeDefinitions(keys: SubChartKey[]) {
 function chartSeries(
   rows: DailyBar[], definitions: SubChartDefinition[],
   movingAverageLines: MovingAverageLine[], movingAverageValues: ChartProps["movingAverageValues"],
+  signalRanges: DetailSignalRange[] = [], calendarPeriod?: CalendarBarPeriod,
 ): Array<Record<string, unknown>> {
-  const series: Array<Record<string, unknown>> = [{
+  const candles: Record<string, unknown> = {
     id: "daily-candles", name: "日 K", type: "candlestick", xAxisIndex: 0, yAxisIndex: 0,
     data: rows.map((row) => [row.open, row.close, row.low, row.high]),
     itemStyle: { color: chartColors.up, color0: chartColors.down, borderColor: chartColors.up, borderColor0: chartColors.down },
-  }, ...movingAverageLines.map((line) => ({
+  };
+  const bands = [];
+  const points = new Map<number, number>();
+  for (const { signal, startIndex, endIndex } of projectDetailSignals(rows, signalRanges, calendarPeriod)) {
+    // 条件区间只覆盖一根聚合 K 线时，用点标记代替零宽色带。
+    if (signal.kind === "marker" || startIndex === endIndex) {
+      points.set(startIndex, (points.get(startIndex) ?? 0) + 1);
+      continue;
+    }
+    bands.push([
+      {
+        name: signal.complete ? "命中区间" : "未结束区间",
+        xAxis: rows[startIndex].date,
+        itemStyle: {
+          color: signal.complete ? "rgba(226, 177, 83, 0.16)" : "rgba(226, 146, 72, 0.16)",
+          borderColor: signal.complete ? "rgba(226, 177, 83, 0.44)" : "rgba(226, 146, 72, 0.55)",
+          borderType: signal.complete ? "solid" : "dashed",
+        },
+      },
+      { xAxis: rows[endIndex].date },
+    ]);
+  }
+  if (bands.length) candles.markArea = { silent: true, label: { show: false }, data: bands };
+  if (points.size) {
+    candles.markPoint = {
+      silent: true, symbol: "pin", symbolSize: 25, itemStyle: { color: "#e2b153" },
+      data: [...points].map(([index, count]) => ({
+        name: "触发", coord: [rows[index].date, rows[index].high * 1.025], value: count,
+        label: { show: count > 1, fontSize: 9, color: "#171a1e" },
+      })),
+    };
+  }
+  const series: Array<Record<string, unknown>> = [candles, ...movingAverageLines.map((line) => ({
     id: `ma-${line.slot}`, name: `MA${line.period}`, type: "line", xAxisIndex: 0, yAxisIndex: 0,
     data: rows.map((row) => movingAverageValues.get(row.date)?.[line.period] ?? null), symbol: "none", connectNulls: false,
     lineStyle: { width: 1, color: line.color },
@@ -178,6 +216,34 @@ function chartSeries(
   });
   // 光标与读数由 DOM 层处理，避免 ECharts 在每次移动时命中和重绘整组数据。
   return series.map((item) => ({ ...item, silent: true, emphasis: { disabled: true } }));
+}
+
+const signalHorizons = ["3", "5", "10"] as const;
+
+function appendSignalInfo(tooltip: HTMLElement, signals: DetailSignalRange[]) {
+  const compact = signals.length > 1;
+  for (const signal of signals) {
+    const dates = signal.startDate === signal.endDate ? signal.startDate : `${signal.startDate} 至 ${signal.endDate}`;
+    const labels = signal.labels.join("、") || "条件命中";
+    const close = signal.signalClose === null ? "—" : signal.signalClose.toFixed(2);
+    tooltip.append(
+      `\n策略命中 ${dates}${signal.complete ? "" : "（未结束）"}`,
+      `\n${labels} · 信号日收盘 ${close}`,
+    );
+    for (const [index, horizon] of signalHorizons.entries()) {
+      tooltip.append(`${compact && index > 0 ? "　" : "\n"}${horizon} 日后 `);
+      const result = signal.forwardReturns[horizon];
+      if (!result) {
+        tooltip.append(compact ? "—" : "暂无完整数据");
+        continue;
+      }
+      const change = document.createElement("span");
+      change.className = marketChangeClass(result.return_pct) ?? "";
+      change.textContent = formatChange(result.return_pct, "%");
+      tooltip.append(change);
+      if (!compact) tooltip.append(` · ${result.date} 收 ${result.close.toFixed(2)}`);
+    }
+  }
 }
 
 function chartOption(
@@ -764,6 +830,7 @@ function DailyDetailChart(props: ChartProps) {
     let lastCurrentPrice: number | null | undefined;
     let lastDates: string[] | null = null;
     let lastValues: ChartProps["movingAverageValues"] | null = null;
+    let lastSignalKey = "";
     let lastWindow: ChartWindow | null = null;
     let renderCount = 0;
     let focusDate: string | null = null;
@@ -794,6 +861,9 @@ function DailyDetailChart(props: ChartProps) {
         `开 ${row.open.toFixed(2)}　高 ${row.high.toFixed(2)}　低 ${row.low.toFixed(2)}　收 ${row.close.toFixed(2)}`,
         `成交量 ${formatVolumeHands(row.volume_shares / 100)}`,
       ].join("\n") : "";
+      if (row && current.signalRanges?.length) {
+        appendSignalInfo(tooltip, detailSignalsAtDate(current.signalRanges, row.date, current.calendarPeriod));
+      }
     };
     const dateAtPoint = ({ offsetX, offsetY }: ChartPoint) => {
       const plot = cursorPlotsRef.current.find((item) => offsetX >= item.left && offsetX <= item.left + item.width
@@ -860,8 +930,8 @@ function DailyDetailChart(props: ChartProps) {
           valueConnector.style.transform = connector.transform;
         }
         tooltip.style.left = `${Math.max(0, Math.min(chartWidth - 320, event.offsetX + 18))}px`;
-        tooltip.style.top = `${Math.max(0, Math.min(chartHeight - 66, event.offsetY + 18))}px`;
         crosshair.hidden = false;
+        tooltip.style.top = `${Math.max(0, Math.min(chartHeight - tooltip.offsetHeight, event.offsetY + 18))}px`;
       } else hidePointer();
       return target;
     };
@@ -898,9 +968,10 @@ function DailyDetailChart(props: ChartProps) {
       const layout = detailPlotLayout(container.clientHeight, definitions.length);
       const definitionKey = current.activeSubCharts.join(",");
       const nextSeriesKey = `${definitionKey}|${current.movingAverageLines.map((line) => `${line.slot}:${line.period}:${line.color}`).join(",")}`;
+      const nextSignalKey = JSON.stringify(current.signalRanges ?? []);
       const dataChanged = current.rows !== lastRows || timelineDates !== lastDates || current.opening?.price !== lastOpeningPrice
         || current.currentPrice !== lastCurrentPrice
-        || current.movingAverageValues !== lastValues || nextSeriesKey !== seriesKey
+        || current.movingAverageValues !== lastValues || nextSeriesKey !== seriesKey || nextSignalKey !== lastSignalKey
         || !lastWindow || window.startIndex !== lastWindow.startIndex || window.endIndex !== lastWindow.endIndex;
       const nextLayoutKey = [container.clientWidth, container.clientHeight, insets.left, insets.right,
         range.startIndex, range.endIndex, current.viewport.barSpacing, definitionKey].join("|");
@@ -912,7 +983,10 @@ function DailyDetailChart(props: ChartProps) {
         let data: { dates: string[]; series: Array<Record<string, unknown>> } | undefined;
         if (dataChanged) {
           const slice = current.rows.slice(window.startIndex, window.endIndex);
-          const series = chartSeries(slice, definitions, current.movingAverageLines, current.movingAverageValues);
+          const series = chartSeries(
+            slice, definitions, current.movingAverageLines, current.movingAverageValues,
+            current.signalRanges, current.calendarPeriod,
+          );
           const windowDates = timelineDates.slice(window.startIndex, window.endIndex);
           if (current.currentPrice !== null && current.currentPrice !== undefined && Number.isFinite(current.currentPrice)) {
             // 让当前价参与主图纵轴范围，实际虚线由 DOM 叠加层绘制，避免干扰鼠标事件和绘图命中。
@@ -938,6 +1012,7 @@ function DailyDetailChart(props: ChartProps) {
         lastOpeningPrice = current.opening?.price;
         lastCurrentPrice = current.currentPrice;
         lastValues = current.movingAverageValues;
+        lastSignalKey = nextSignalKey;
         lastWindow = window;
         seriesKey = nextSeriesKey;
         layoutKey = nextLayoutKey;

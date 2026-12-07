@@ -29,14 +29,15 @@ intraday_moving_average_service = IntradayMovingAverageService()
 def daily_detail(
     symbol: str,
     limit: Annotated[int, Query(ge=30, le=1000)] = 300,
-    before: date | None = Query(default=None),
+    before: date | None = None,
     snapshot_version: str | None = None,
     period: Literal["daily", "weekly", "monthly"] = "daily",
+    around: date | None = None,
 ) -> dict:
     try:
         if period != "daily":
-            return calendar_detail(symbol, period, limit, before, snapshot_version)
-        return service.daily(symbol, limit, before, snapshot_version)
+            return calendar_detail(symbol, period, limit, before, snapshot_version, around)
+        return service.daily(symbol, limit, before, snapshot_version, around)
     except DetailSnapshotChangedError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:

@@ -112,6 +112,7 @@ export type DailyDetailResponse = {
 export type DailyDetailQuery = {
   limit?: number;
   before?: string;
+  around?: string;
   snapshotVersion?: string;
   signal?: AbortSignal;
 };
@@ -178,11 +179,12 @@ export type RangeStatistics = {
 
 export async function fetchDailyDetail(
   symbol: string,
-  { limit = 300, before, snapshotVersion, signal, period = "daily" }: DailyDetailQuery & { period?: CalendarBarPeriod } = {},
+  { limit = 300, before, around, snapshotVersion, signal, period = "daily" }: DailyDetailQuery & { period?: CalendarBarPeriod } = {},
 ): Promise<DailyDetailResponse> {
   const params = new URLSearchParams({ limit: String(limit) });
   if (period !== "daily") params.set("period", period);
   if (before) params.set("before", before);
+  if (around) params.set("around", around);
   if (snapshotVersion) params.set("snapshot_version", snapshotVersion);
   const response = await fetch(`/api/detail/${encodeURIComponent(symbol)}/daily?${params.toString()}`, { signal });
   await requireDetailSuccess(response, period === "weekly" ? "周线数据加载失败"

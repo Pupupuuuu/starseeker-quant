@@ -88,6 +88,17 @@ class DetailServiceTest(unittest.TestCase):
         self.assertEqual(whole["total_count"], 620)
         json.dumps(whole)
 
+    def test_around_centers_history_and_reports_latest_quote(self) -> None:
+        around = self.dates[100]
+        detail = daily_detail("600036", 30, around=around)
+
+        self.assertEqual(detail["rows"][15]["date"], around.isoformat())
+        self.assertEqual(detail["as_of"], self.dates[114].isoformat())
+        self.assertEqual(detail["quote"]["trade_date"], self.dates[-1].isoformat())
+        with self.assertRaises(HTTPException) as raised:
+            daily_detail("600036", 30, before=around, around=around)
+        self.assertEqual(raised.exception.status_code, 400)
+
     def test_initial_sma_and_indicator_seeds_are_not_filled_early(self) -> None:
         rows = self.service.daily("600036", 1000)["rows"]
         self.assertIsNone(rows[3]["volume_ma5_shares"])

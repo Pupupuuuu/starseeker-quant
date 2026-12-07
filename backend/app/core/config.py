@@ -240,3 +240,9 @@ def blind_replay_data_path() -> Path:
     """返回独立匿名盲测场次及成交记录的 SQLite 文件路径。"""
     override = os.getenv("STARSEEKER_BLIND_REPLAY_PATH")
     return Path(override) if override else _data_root() / "user" / "blind-replay.sqlite3"
+
+
+def selection_conditions_path() -> Path:
+    """返回可编辑的自定义选股条件定义文件路径。"""
+    override = os.getenv("STARSEEKER_SELECTION_CONDITIONS_PATH")
+    return Path(override) if override else _data_root() / "user" / "selection-conditions.json"

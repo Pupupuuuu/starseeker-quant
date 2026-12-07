@@ -28,6 +28,7 @@ import {
 const StockDetailPage = lazy(() => import("../pages/StockDetailPage"));
 const StockReplayPage = lazy(() => import("../pages/StockReplayPage"));
 const BlindReplayPage = lazy(() => import("../pages/BlindReplayPage"));
+const SelectionPage = lazy(() => import("../pages/SelectionPage"));
 
 function bumpDataRevisions(revisions: DetailDataRevisions, periods: readonly DetailChartPeriod[]): DetailDataRevisions {
   const next = { ...revisions };
@@ -60,6 +61,7 @@ export default function App() {
   ));
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [marketVisited, setMarketVisited] = useState(() => currentPage(history).sectionId === "market");
+  const [selectionVisited, setSelectionVisited] = useState(() => currentPage(history).sectionId === "selection");
   const [marketLibraryRevision, setMarketLibraryRevision] = useState(0);
   const [dataRevisions, setDataRevisions] = useState<DetailDataRevisions>({});
   const [symbolRevisions, setSymbolRevisions] = useState<Partial<Record<string, DetailDataRevisions>>>({});
@@ -92,6 +94,7 @@ export default function App() {
   const activeSection = appSections.find((section) => section.id === entry.sectionId);
   const watchlistActive = entry.sectionId === "watchlist" && !detailContext;
   const blindReplayActive = entry.sectionId === "blindReplay" && !detailContext;
+  const selectionActive = entry.sectionId === "selection" && !detailContext;
   const trainingReplayTarget = entry.detail === null ? entry.replayTarget : undefined;
   const marketRevision = dataRevisions.daily ?? 0;
   const watchlistSymbols = useMemo(() => new Set(watchlist.map(({ symbol }) => symbol)), [watchlist]);
@@ -226,6 +229,7 @@ export default function App() {
     cancelNavigation();
     lastWheelTime.current = null;
     if (sectionId === "market") setMarketVisited(true);
+    if (sectionId === "selection") setSelectionVisited(true);
     setHistory((current) => pushSection(current, sectionId));
   }, [cancelNavigation]);
 
@@ -334,6 +338,11 @@ export default function App() {
               watchlistSymbols={watchlistSymbols} watchlistPendingSymbols={watchlistPendingSymbols}
               onSetWatchlist={setWatchlistMembership} />
           ) : null}
+          {selectionVisited ? (
+            <Suspense fallback={<div className="detail-route-loading">正在打开选股工作台…</div>}>
+              <SelectionPage key={marketLibraryRevision} active={selectionActive} onOpenDetail={openDetail} />
+            </Suspense>
+          ) : null}
           {detailContext ? (
             <Suspense fallback={<div className="detail-route-loading">正在打开详情页…</div>}>
               {replayOpen ? (
@@ -344,6 +353,9 @@ export default function App() {
                 key={entry.id}
                 symbol={detailContext.symbol}
                 name={detailContext.name}
+                initialAnchor={detailContext.anchorDate}
+                initialPeriod={detailContext.initialPeriod}
+                signalRanges={detailContext.signalRanges}
                 dataRevisions={detailRevisions}
                 sidebarOpen={detailSidebarOpen}
                 onToggleSidebar={() => setDetailSidebarOpen((current) => !current)}
@@ -379,7 +391,7 @@ export default function App() {
               <BlindReplayPage key={marketLibraryRevision} entryId={entry.id} target={trainingReplayTarget}
                 dataRevision={blindDataRevision} onOpenReplay={openTrainingReplay} onReturnToOverview={goBack} />
             </Suspense>
-          ) : activeSection.id !== "market" ? (
+          ) : selectionActive ? null : activeSection.id !== "market" ? (
             <SectionPlaceholder section={activeSection} />
           ) : null}
         </main>

@@ -989,6 +989,9 @@
   white-space: pre-wrap;
 }
 
+.detail-chart-crosshair-tooltip .is-positive { color: var(--color-market-up); }
+.detail-chart-crosshair-tooltip .is-negative { color: var(--color-market-down); }
+
 .detail-current-price-line,
 .detail-opening-price-line {
   position: absolute;

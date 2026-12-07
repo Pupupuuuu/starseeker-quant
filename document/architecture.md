@@ -50,7 +50,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop\Build-Desktop.ps1 
 | `backend/` | Python 与 FastAPI。`app/api/` 提供 HTTP 接口，`app/services/` 实现业务，`app/core/` 管理配置与运行状态。 |
 | `desktop/` | Electron 桌面入口、便携版构建脚本与打包依赖。构建时将网页和由 PyInstaller 打包的后端一起放入 App。 |
 
-行情保存在 DuckDB。应用一次读取一套行情库。自选、个股复盘和匿名盲测分别使用独立的 SQLite 文件。训练场次保存所属行情库的标识，以便恢复时使用对应的行情。CSV 的目录配置与行情库的选择分别存储。
+行情保存在 DuckDB。应用一次读取一套行情库。自选、个股复盘和匿名盲测记录分别使用独立的 SQLite 文件。选股服务从 `daily_bars` 和 `calendar_bars` 读取各周期 K 线；自定义条件定义单独保存在本机 JSON 文件，单次扫描结果只保留在页面状态，不写入历史记录。详情页继续复用共用的个股详情路由和图表；选股导航上下文额外携带首次命中日期与命中区间。训练场次保存所属行情库的标识，以便恢复时使用对应的行情。CSV 的目录配置与行情库的选择分别存储。
 
 同一进程内，日线、分钟线查询和导入使用相同的 DuckDB 连接配置。建立连接时依次执行，避免 DuckDB 1.5.6 在最后一个连接关闭时发生并发开库的句柄冲突。查询、导入事务和外部文件锁重试等待均在这把锁之外。
 

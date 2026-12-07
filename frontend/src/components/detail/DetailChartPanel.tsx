@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { DailyQuote } from "../../app/detailApi";
+import type { DetailSignalRange, SelectionDetailPeriod } from "../../app/detailNavigation";
 import { isCalendarBarPeriod, isDetailLinePeriod, type DetailChartPeriod, type DetailDataRevisions } from "./chartPanelState";
 import { ChartViewTools, DetailChartPeriodControls, SubChartToolbar } from "./ChartTools";
 import { MAX_BAR_SPACING } from "./chartViewport";
@@ -28,6 +29,8 @@ type DetailChartPanelProps = {
   symbol?: string;
   initialPeriod: DetailChartPeriod;
   initialAnchor?: string;
+  initialPeriodOverride?: SelectionDetailPeriod;
+  signalRanges?: DetailSignalRange[];
   dataRevisions: DetailDataRevisions;
   onAnchorChange: (id: number, date?: string) => void;
   onSummary?: (summary: PanelSummary) => void;
@@ -53,7 +56,7 @@ const disabledDrawingProps: ReturnType<typeof useChartDrawings>["chartProps"] = 
 };
 
 export default function DetailChartPanel({
-  id, symbol, initialPeriod, initialAnchor, dataRevisions, onAnchorChange, onSummary, drawingsHidden, onDrawingsHiddenChange,
+  id, symbol, initialPeriod, initialAnchor, initialPeriodOverride, signalRanges = [], dataRevisions, onAnchorChange, onSummary, drawingsHidden, onDrawingsHiddenChange,
   focused, onDrawingToolbarChange, layoutControls, children,
 }: DetailChartPanelProps) {
   const primary = Boolean(onSummary);
@@ -64,7 +67,7 @@ export default function DetailChartPanel({
     setInfoDate, zoom, pan, changePlotWidth, changeMinimumSpacing, frameRange, toggleViewLock, setActiveSubCharts,
     isCurrentHistory, dates, reloadKey, periodRevision, summaryStatus, summaryError, needsSummary,
     retrySummary, loadDrawingHistory, currentQuote,
-  } = useDetailChartPanel({ symbol, initialPeriod, initialAnchor, includeSummary: primary, dataRevisions });
+  } = useDetailChartPanel({ symbol, initialPeriod: initialPeriodOverride ?? initialPeriod, initialAnchor, includeSummary: primary, dataRevisions });
   const daily = activePeriod === "daily";
   const line = isDetailLinePeriod(activePeriod);
   const intraday = candlePeriod && !isCalendarBarPeriod(candlePeriod) ? candlePeriod : undefined;
@@ -178,6 +181,7 @@ export default function DetailChartPanel({
             rows={rows}
             intraday={intraday}
             calendarPeriod={candlePeriod && isCalendarBarPeriod(candlePeriod) ? candlePeriod : undefined}
+            signalRanges={intraday ? [] : signalRanges}
             currentPrice={currentPrice}
             viewport={viewport}
             plotWidth={plotWidth}

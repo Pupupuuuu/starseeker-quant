@@ -110,6 +110,9 @@ class DerivedDetailServiceTest(unittest.TestCase):
         self.assertFalse(previous["has_more"])
         self.assertEqual(previous["quote"]["previous_close"], whole["rows"][33]["close"])
         self.assertEqual(previous["as_of"], whole["rows"][34]["date"])
+        around = calendar_detail(SYMBOL, "weekly", limit=30, around=date.fromisoformat(whole["rows"][20]["date"]))
+        self.assertEqual(around["rows"], whole["rows"][5:35])
+        self.assertEqual(around["quote"], whole["quote"])
         self.assertEqual(calendar_detail(SYMBOL, "monthly")["total_count"], 1)
 
         end = date.fromisoformat(whole["newest_date"])

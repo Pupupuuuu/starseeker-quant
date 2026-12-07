@@ -1,4 +1,4 @@
-export type SectionId = "overview" | "watchlist" | "market" | "sectors" | "indices" | "blindReplay";
+export type SectionId = "overview" | "watchlist" | "market" | "selection" | "sectors" | "indices" | "blindReplay";
 
 export type AppSection = {
   id: SectionId;
@@ -21,6 +21,11 @@ export const appSections: AppSection[] = [
     id: "market",
     label: "个股",
     description: "个股行情列表",
+  },
+  {
+    id: "selection",
+    label: "选股",
+    description: "历史策略筛选",
   },
   {
     id: "sectors",

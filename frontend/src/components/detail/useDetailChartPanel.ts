@@ -16,6 +16,7 @@ import {
 } from "./chartPanelState";
 import { DETAIL_INITIAL_PAGE_SIZE, getDetailHistoryRequestSize, isSameDetailSource, mergeDetailRows } from "./detailLoading";
 import { createDetailPeriodCache, DETAIL_CACHED_BAR_LIMIT } from "./detailPeriodCache";
+import { detailSignalBucket } from "./detailSignals";
 import { useMovingAverages } from "./useMovingAverages";
 import type { DrawingHistoryLoader } from "./drawingDates";
 import {
@@ -174,7 +175,7 @@ export function useDetailChartPanel({
   const dailyRevision = dataRevisions.daily ?? 0;
   const periodRevision = dataRevisions[activePeriod] ?? 0;
   const reloadKey = reloadKeys[activePeriod] ?? 0;
-  const requestKey = JSON.stringify([symbol, activePeriod, periodRevision, reloadKey]);
+  const requestKey = JSON.stringify([symbol, activePeriod, periodRevision, reloadKey, initialAnchor ?? null]);
   const isCurrentHistory = history.requestKey === requestKey;
   const dates = useMemo(() => rows.map((row) => row.date), [rows]);
   const datesRef = useRef({ rows, dates });
@@ -264,7 +265,12 @@ export function useDetailChartPanel({
       return;
     }
     const applyPage = ({ name, quote, ...page }: DetailHistoryPage) => {
-      const endDate = initialPanelEndDate(page.rows, initialAnchorRef.current);
+      const anchor = initialAnchorRef.current;
+      const period = candlePeriod === "weekly" || candlePeriod === "monthly" ? candlePeriod : undefined;
+      const anchorBucket = anchor && period ? detailSignalBucket(anchor, period) : undefined;
+      const endDate = anchorBucket
+        ? page.rows.find((row) => detailSignalBucket(row.date, period) === anchorBucket)?.date ?? null
+        : initialPanelEndDate(page.rows, anchor);
       initialAnchorRef.current = undefined;
       updateHistory({
         ...emptyHistory,
@@ -285,8 +291,12 @@ export function useDetailChartPanel({
     const controller = new AbortController();
     historyRequest.current = controller;
     setLoading(true);
-    const limit = isCalendarBarPeriod(candlePeriod) ? DETAIL_INITIAL_PAGE_SIZE : candlePeriod === "1min" ? 600 : 400;
-    void fetchPanelHistory(symbol, candlePeriod, { limit, signal: controller.signal })
+    const around = isCalendarBarPeriod(candlePeriod) ? initialAnchorRef.current : undefined;
+    const limit = around ? 1000
+      : isCalendarBarPeriod(candlePeriod) ? DETAIL_INITIAL_PAGE_SIZE : candlePeriod === "1min" ? 600 : 400;
+    void fetchPanelHistory(symbol, candlePeriod, {
+      limit, around, signal: controller.signal,
+    })
       .then((result) => {
         if (controller.signal.aborted) return;
         periodCache.write(candlePeriod, requestKey, result);

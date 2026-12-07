@@ -1,8 +1,24 @@
+import type { SelectionForwardReturns } from "./selectionApi";
+
 export type DetailDirection = "previous" | "next";
+export type SelectionDetailPeriod = "daily" | "weekly" | "monthly";
+
+export type DetailSignalRange = {
+  startDate: string;
+  endDate: string;
+  kind: "marker" | "band";
+  complete: boolean;
+  signalClose: number | null;
+  forwardReturns: SelectionForwardReturns;
+  labels: string[];
+};
 
 export type DetailItem = {
   symbol: string;
   name?: string;
+  anchorDate?: string;
+  initialPeriod?: SelectionDetailPeriod;
+  signalRanges?: DetailSignalRange[];
 };
 
 export type DetailListSource = {

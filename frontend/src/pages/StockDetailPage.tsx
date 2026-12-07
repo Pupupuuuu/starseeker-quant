@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { DetailDirection } from "../app/detailNavigation";
+import type { DetailDirection, DetailSignalRange, SelectionDetailPeriod } from "../app/detailNavigation";
 import type { WatchlistItem } from "../app/watchlistApi";
 import DetailChartLayout from "../components/detail/DetailChartLayout";
 import DetailChartPanel, { type PanelSummary } from "../components/detail/DetailChartPanel";
@@ -11,6 +11,9 @@ import { chartPanels, type DetailChartLayoutState } from "../components/detail/c
 type StockDetailPageProps = {
   symbol?: string;
   name?: string;
+  initialAnchor?: string;
+  initialPeriod?: SelectionDetailPeriod;
+  signalRanges?: DetailSignalRange[];
   dataRevisions: DetailDataRevisions;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
@@ -29,7 +32,7 @@ type StockDetailPageProps = {
 };
 
 export default function StockDetailPage({
-  symbol, name, dataRevisions, sidebarOpen, onToggleSidebar, layout, onLayoutChange, onReturnToList, onNavigate, navigationLoading, navigationError,
+  symbol, name, initialAnchor, initialPeriod, signalRanges, dataRevisions, sidebarOpen, onToggleSidebar, layout, onLayoutChange, onReturnToList, onNavigate, navigationLoading, navigationError,
   drawingsHidden, onDrawingsHiddenChange, inWatchlist, watchlistPending, onSetWatchlist, onOpenReplay,
 }: StockDetailPageProps) {
   const pageRef = useRef<HTMLElement>(null);
@@ -112,7 +115,9 @@ export default function StockDetailPage({
           }}
           renderPanel={({ id, period }, controls, _narrow, focused) => (
             <DetailChartPanel id={id} initialPeriod={period} symbol={symbol} dataRevisions={dataRevisions}
-              initialAnchor={newPanelAnchor.current?.id === id ? newPanelAnchor.current.date : undefined}
+              initialAnchor={newPanelAnchor.current?.id === id ? newPanelAnchor.current.date : id === primaryId ? initialAnchor : undefined}
+              initialPeriodOverride={id === primaryId ? initialPeriod : undefined}
+              signalRanges={id === primaryId ? signalRanges : []}
               onAnchorChange={onAnchorChange} onSummary={id === primaryId ? setSummary : undefined}
               focused={focused}
               onDrawingToolbarChange={onDrawingToolbarChange}

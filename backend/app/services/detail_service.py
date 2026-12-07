@@ -89,19 +89,29 @@ class DetailService:
         limit: int = 300,
         before: date | None = None,
         snapshot_version: str | None = None,
+        around: date | None = None,
     ) -> dict[str, Any]:
         if type(limit) is not int or not 30 <= limit <= 1000:
             raise ValueError("每批日线数量须为 30 至 1000")
+        if before is not None and around is not None:
+            raise ValueError("before 和 around 不能同时指定")
         normalized = normalize_symbol(symbol)
         snapshot = get_detail_snapshot(normalized, snapshot_version)
-        end = bisect_left(snapshot.dates, before.isoformat()) if before is not None else len(snapshot.rows)
-        start = max(0, end - limit)
+        if around is not None and snapshot.rows:
+            anchor_index = min(bisect_left(snapshot.dates, around.isoformat()), len(snapshot.rows) - 1)
+            start = max(0, anchor_index - limit // 2)
+            end = min(len(snapshot.rows), start + limit)
+            start = max(0, end - limit)
+        else:
+            end = bisect_left(snapshot.dates, before.isoformat()) if before is not None else len(snapshot.rows)
+            start = max(0, end - limit)
         rows = [dict(row) for row in snapshot.rows[start:end]]
+        quote_end = len(snapshot.rows) if around is not None else end
         return {
             "symbol": normalized,
             "name": _instrument_names().get(normalized),
             "rows": rows,
-            "quote": _quote(snapshot, end) if rows else None,
+            "quote": _quote(snapshot, quote_end) if rows else None,
             "as_of": rows[-1]["date"] if rows else None,
             "source": "vendor-qfq",
             "has_more": start > 0,

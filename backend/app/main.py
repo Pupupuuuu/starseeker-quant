@@ -16,6 +16,7 @@ from app.api.market_libraries import router as market_libraries_router
 from app.api.detail import router as detail_router
 from app.api.blind_replay import router as blind_replay_router, service as blind_replay_service
 from app.api.replay import router as replay_router, service as replay_service
+from app.api.selection import router as selection_router
 from app.api.training_account import router as training_account_router
 from app.api.watchlist import router as watchlist_router
 from app.core.config import load_market_libraries, market_data_path, use_market_libraries
@@ -83,7 +84,6 @@ async def lifespan(app: FastAPI):
 
     # 结构迁移只在启动阶段执行，避免普通 GET 请求触发 DDL 或目录写入。
     await asyncio.to_thread(_prepare_replay_storage)
-
     async def warm_market():
         async with app.state.market_requests.request():
             await asyncio.to_thread(_prepare_market_cache)
@@ -129,6 +129,7 @@ app.include_router(detail_router)
 app.include_router(watchlist_router)
 app.include_router(blind_replay_router)
 app.include_router(replay_router)
+app.include_router(selection_router)
 app.include_router(training_account_router)
 
 

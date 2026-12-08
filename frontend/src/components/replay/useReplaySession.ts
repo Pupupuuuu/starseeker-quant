@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  actOnReplay, BLIND_REPLAY_SOURCE, extendBlindReplay, fetchBlindReplaySession, fetchReplayState, ReplayRequestError,
-  setBlindReplayReveal, startReplay,
+  actOnReplay, BLIND_REPLAY_SOURCE, extendBlindReplay, fetchReplaySession, fetchReplayState, ReplayRequestError,
+  setBlindReplayReveal, startReplay, STRATEGY_REPLAY_SOURCE,
   type ReplayAction, type ReplayPeriod, type ReplaySession, type ReplayStartInput, type ReplayState,
 } from "../../app/replayApi";
 
@@ -43,6 +43,7 @@ export function useReplaySession(symbol: string, { initialModalOpen = true, init
   initialSession?: ReplaySession;
   dataRevision?: number;
 } = {}) {
+  const readOnly = symbol === STRATEGY_REPLAY_SOURCE;
   const settingsKey = symbol === BLIND_REPLAY_SOURCE ? `${playbackSettingsKey}.blind` : playbackSettingsKey;
   const [session, setSession] = useState<ReplaySession | null>(initialSession ?? null);
   const [loadVersion, setLoadVersion] = useState(0);
@@ -62,7 +63,7 @@ export function useReplaySession(symbol: string, { initialModalOpen = true, init
   const sessionId = session?.id;
   const period = session?.available_periods?.includes(focusedPeriod) ? focusedPeriod : "daily";
   const awaitingDeadline = Boolean(session?.awaiting_deadline);
-  const canDecide = Boolean(session?.status === "active"
+  const canDecide = Boolean(!readOnly && session?.status === "active"
     && (session.decision_periods?.includes(period) ?? (session.phase !== "ready" && period === "daily")));
 
   useEffect(() => {
@@ -83,12 +84,13 @@ export function useReplaySession(symbol: string, { initialModalOpen = true, init
   }, [symbol]);
 
   useEffect(() => {
+    if (readOnly) return;
     try {
       localStorage.setItem(settingsKey, JSON.stringify(settings));
     } catch {
       // 浏览器存储不可用时，当前页面仍可调整播放设置。
     }
-  }, [settings, settingsKey]);
+  }, [readOnly, settings, settingsKey]);
 
   const run = useCallback(async <T,>(
     label: Pending, request: (signal: AbortSignal) => Promise<T>, apply: (result: T) => void,
@@ -121,8 +123,8 @@ export function useReplaySession(symbol: string, { initialModalOpen = true, init
     seenDataRevision.current = dataRevision;
     if (!sessionId) return;
     // 补数后重新读取可用周期，保留当前图表视图和推进状态。
-    if (symbol === BLIND_REPLAY_SOURCE) {
-      void run("refresh", (signal) => fetchBlindReplaySession(sessionId, signal), setSession);
+    if (symbol === BLIND_REPLAY_SOURCE || symbol === STRATEGY_REPLAY_SOURCE) {
+      void run("refresh", (signal) => fetchReplaySession(symbol, sessionId, signal), setSession);
       return;
     }
     void run("refresh", (signal) => fetchReplayState(symbol, signal), (state) => {
@@ -144,8 +146,8 @@ export function useReplaySession(symbol: string, { initialModalOpen = true, init
   const open = useCallback((mode: "setup" | "session" = "setup", sessionId?: string) => {
     setPlaying(false);
     setModalOpen(mode === "setup");
-    if (symbol === BLIND_REPLAY_SOURCE && sessionId) {
-      void run("load", (signal) => fetchBlindReplaySession(sessionId, signal), enterSession);
+    if (symbol === STRATEGY_REPLAY_SOURCE || (symbol === BLIND_REPLAY_SOURCE && sessionId)) {
+      if (sessionId) void run("load", (signal) => fetchReplaySession(symbol, sessionId, signal), enterSession);
       return;
     }
     void run("load", async (signal) => {
@@ -172,6 +174,7 @@ export function useReplaySession(symbol: string, { initialModalOpen = true, init
   };
 
   const start = (input: ReplayStartInput, onStarted = enterSession) => {
+    if (readOnly) return;
     void run("start", (signal) => startReplay(symbol, input, signal), onStarted);
   };
 
@@ -185,8 +188,8 @@ export function useReplaySession(symbol: string, { initialModalOpen = true, init
       open();
       return;
     }
-    if (symbol === BLIND_REPLAY_SOURCE) {
-      void run("refresh", (signal) => fetchBlindReplaySession(session.id, signal), enterSession);
+    if (symbol === BLIND_REPLAY_SOURCE || symbol === STRATEGY_REPLAY_SOURCE) {
+      void run("refresh", (signal) => fetchReplaySession(symbol, session.id, signal), enterSession);
       return;
     }
     void run("refresh", (signal) => fetchReplayState(symbol, signal), (state) => {
@@ -202,7 +205,7 @@ export function useReplaySession(symbol: string, { initialModalOpen = true, init
   };
 
   const send = useCallback((label: Pending, input: ReplayAction, onSuccess?: (result: ReplaySession) => void) => {
-    if (session?.status !== "active") return;
+    if (readOnly || session?.status !== "active") return;
     void run(label, (signal) => actOnReplay(symbol, session.id, {
       ...input, revision: session.revision, interval: period,
     }, signal), (result) => {
@@ -210,7 +213,7 @@ export function useReplaySession(symbol: string, { initialModalOpen = true, init
       if (result.status !== "active" || result.awaiting_deadline) setPlaying(false);
       onSuccess?.(result);
     });
-  }, [period, run, session, symbol]);
+  }, [period, readOnly, run, session, symbol]);
 
   const pause = useCallback(() => {
     window.clearTimeout(autoplayTimer.current);
@@ -236,7 +239,7 @@ export function useReplaySession(symbol: string, { initialModalOpen = true, init
   const togglePlay = () => {
     if (playing) {
       pause();
-    } else if (!pending && !error?.conflict && session?.status === "active" && !awaitingDeadline) {
+    } else if (!readOnly && !pending && !error?.conflict && session?.status === "active" && !awaitingDeadline) {
       setError(null);
       setPlaying(true);
     }
@@ -283,7 +286,7 @@ export function useReplaySession(symbol: string, { initialModalOpen = true, init
   }, [advanceBySteps, awaitingDeadline, error, pending, playing, session?.status, settings.seconds]);
 
   useEffect(() => {
-    if (session?.status !== "active" || modalOpen || awaitingDeadline) return;
+    if (readOnly || session?.status !== "active" || modalOpen || awaitingDeadline) return;
     const handleKey = (event: KeyboardEvent) => {
       if (event.code !== "Space" || event.defaultPrevented || event.isComposing
         || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
@@ -302,7 +305,7 @@ export function useReplaySession(symbol: string, { initialModalOpen = true, init
       window.removeEventListener("keydown", handleKey);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [advance, awaitingDeadline, error, modalOpen, pause, pending, session?.status]);
+  }, [advance, awaitingDeadline, error, modalOpen, pause, pending, readOnly, session?.status]);
 
   return {
     symbol, session, loadVersion, catalog, modalOpen, playing, playbackTiming, settings, pending, error,

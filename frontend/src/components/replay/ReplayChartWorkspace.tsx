@@ -15,6 +15,7 @@ type WorkspaceProps = {
   session: ReplaySession;
   loadVersion: number;
   dataRevision?: number;
+  readOnly?: boolean;
   prefetchEnabled?: boolean;
   onPeriodChange: (period: ReplayPeriod) => void;
   onNoteBar?: (period: ReplayPeriod, date: string) => void;
@@ -42,10 +43,10 @@ export default function ReplayChartWorkspace(props: WorkspaceProps) {
   return <SessionCharts key={`${symbol}:${id}`} {...props} />;
 }
 
-function SessionCharts({ session, loadVersion, dataRevision = 0, prefetchEnabled = false, onPeriodChange, onNoteBar, note, onClearNote,
+function SessionCharts({ session, loadVersion, dataRevision = 0, readOnly = false, prefetchEnabled = false, onPeriodChange, onNoteBar, note, onClearNote,
   statisticsVisible = true, onToggleStatistics }: WorkspaceProps) {
   const [layout, setLayout] = useState(DEFAULT_DETAIL_CHART_LAYOUT);
-  const availablePeriods = session.available_periods?.length ? session.available_periods : DAILY_ONLY;
+  const availablePeriods = !readOnly && session.available_periods?.length ? session.available_periods : DAILY_ONLY;
   const [panelViews, setPanelViews] = useState<Record<number, PanelView>>(() =>
     note && availablePeriods.includes(note.period) ? { [DEFAULT_DETAIL_CHART_LAYOUT.root.id]: { period: note.period } } : {});
   const [focusedId, setFocusedId] = useState(DEFAULT_DETAIL_CHART_LAYOUT.root.id);
@@ -62,7 +63,7 @@ function SessionCharts({ session, loadVersion, dataRevision = 0, prefetchEnabled
   const [drawingAttempt, setDrawingAttempt] = useState(0);
   const { id: sessionId, revision, identity, show_real_dates } = session;
   const usesRealDates = Boolean(identity || show_real_dates);
-  const needsMapping = usesRealDates && (!show_real_dates || Boolean(note));
+  const needsMapping = !readOnly && usesRealDates && (!show_real_dates || Boolean(note));
   const currentDrawingDates = needsMapping && drawingDates?.revision === revision ? drawingDates : null;
   const panels = chartPanels(layout.root);
   const focused = panels.find(({ id }) => id === focusedId) ?? panels[0];
@@ -173,7 +174,7 @@ function SessionCharts({ session, loadVersion, dataRevision = 0, prefetchEnabled
         focusedPanelId={focused.id} onPanelFocus={focusPanel} onPanelAdded={addPanel}
         renderPanel={(panel, controls, _narrow, isFocused) => {
           const view = panelViews[panel.id];
-          const period = view?.period ?? panel.period;
+          const period = readOnly ? "daily" : view?.period ?? panel.period;
           const multiDayCount = view?.multiDayCount ?? DEFAULT_MULTI_DAY_COUNT;
           const panelNote = isFocused ? note : undefined;
           const onSettled = prefetchEnabled ? (settled: boolean) => {
@@ -191,7 +192,7 @@ function SessionCharts({ session, loadVersion, dataRevision = 0, prefetchEnabled
             setPanelViews((current) => ({ ...current, [panel.id]: { period: next, multiDayCount: days } }));
             setFocusedId(panel.id);
           };
-          const periodControls = <DetailChartPeriodControls label="盲测周期" activePeriod={period}
+          const periodControls = readOnly ? <span>日线</span> : <DetailChartPeriodControls label="盲测周期" activePeriod={period}
             multiDayCount={multiDayCount} onChange={changeView} onMultiDayChange={(days) => changeView("multi-day", days)}
             onCandleIntent={prefetchEnabled && isFocused ? handleCandleIntent : undefined}
             onPointerSelect={() => workspaceRef.current?.focus({ preventScroll: true })} />;
@@ -209,7 +210,7 @@ function SessionCharts({ session, loadVersion, dataRevision = 0, prefetchEnabled
           const panelAnchor = panelNote?.period === period ? noteDate ?? undefined : undefined;
           const canAddNote = period === "daily" || !isCalendarBarPeriod(period);
           return <ReplayChart key={`${period}:${loadVersion}:${panelAnchor ?? ""}`} session={session} period={period}
-            dataRevision={dataRevision} chartCache={chartCache}
+            dataRevision={dataRevision} chartCache={chartCache} readOnly={readOnly}
             drawingDateMapping={show_real_dates ? undefined : currentDrawingDates?.mapping}
             drawingCalendarError={currentDrawingDates?.error} onRetryDrawingCalendar={retryDrawingDates}
             availablePeriods={availablePeriods} focused={isFocused} onSettled={onSettled}

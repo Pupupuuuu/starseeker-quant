@@ -23,6 +23,7 @@ import {
   pushDetail,
   pushSection,
   pushTrainingReplay,
+  type TrainingReplayTarget,
 } from "./navigationHistory";
 
 const StockDetailPage = lazy(() => import("../pages/StockDetailPage"));
@@ -62,6 +63,7 @@ export default function App() {
   const [sidebarHidden, setSidebarHidden] = useState(false);
   const [marketVisited, setMarketVisited] = useState(() => currentPage(history).sectionId === "market");
   const [selectionVisited, setSelectionVisited] = useState(() => currentPage(history).sectionId === "selection");
+  const [blindReplayVisited, setBlindReplayVisited] = useState(() => currentPage(history).sectionId === "blindReplay");
   const [marketLibraryRevision, setMarketLibraryRevision] = useState(0);
   const [dataRevisions, setDataRevisions] = useState<DetailDataRevisions>({});
   const [symbolRevisions, setSymbolRevisions] = useState<Partial<Record<string, DetailDataRevisions>>>({});
@@ -230,12 +232,13 @@ export default function App() {
     lastWheelTime.current = null;
     if (sectionId === "market") setMarketVisited(true);
     if (sectionId === "selection") setSelectionVisited(true);
+    if (sectionId === "blindReplay") setBlindReplayVisited(true);
     setHistory((current) => pushSection(current, sectionId));
   }, [cancelNavigation]);
 
-  const openTrainingReplay = useCallback((sessionId: string, note?: TrainingNote) => {
+  const openTrainingReplay = useCallback((sessionId: string, note?: TrainingNote, source?: TrainingReplayTarget["source"]) => {
     cancelNavigation();
-    setHistory((current) => pushTrainingReplay(current, { sessionId, note }));
+    setHistory((current) => pushTrainingReplay(current, { sessionId, note, source }));
   }, [cancelNavigation]);
 
   const goBack = useCallback(() => {
@@ -343,6 +346,13 @@ export default function App() {
               <SelectionPage key={marketLibraryRevision} active={selectionActive} onOpenDetail={openDetail} />
             </Suspense>
           ) : null}
+          {blindReplayVisited ? (
+            <Suspense fallback={blindReplayActive ? <div className="detail-route-loading">正在打开盲测…</div> : null}>
+              <BlindReplayPage key={marketLibraryRevision} active={blindReplayActive} entryId={entry.id}
+                target={trainingReplayTarget} dataRevision={blindDataRevision}
+                onOpenReplay={openTrainingReplay} onReturnToOverview={goBack} />
+            </Suspense>
+          ) : null}
           {detailContext ? (
             <Suspense fallback={<div className="detail-route-loading">正在打开详情页…</div>}>
               {replayOpen ? (
@@ -386,12 +396,7 @@ export default function App() {
             <WatchlistPage key={marketLibraryRevision} items={watchlist} loading={watchlistLoading}
               error={watchlistError} marketRevision={marketRevision}
               onOpenDetail={openWatchlistDetail} onRetry={() => setWatchlistRefresh((current) => current + 1)} />
-          ) : blindReplayActive ? (
-            <Suspense fallback={<div className="detail-route-loading">正在打开盲测…</div>}>
-              <BlindReplayPage key={marketLibraryRevision} entryId={entry.id} target={trainingReplayTarget}
-                dataRevision={blindDataRevision} onOpenReplay={openTrainingReplay} onReturnToOverview={goBack} />
-            </Suspense>
-          ) : selectionActive ? null : activeSection.id !== "market" ? (
+          ) : selectionActive || blindReplayActive ? null : activeSection.id !== "market" ? (
             <SectionPlaceholder section={activeSection} />
           ) : null}
         </main>

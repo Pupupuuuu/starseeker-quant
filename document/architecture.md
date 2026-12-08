@@ -88,16 +88,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop\Build-Desktop.ps1 
 
 推进时，同一次图表发布会让适用周期共享已校验的分钟会话，并按周期查找下一决策事件；条件单仍按时间顺序检查推进区间内的事件。优化不改变事件顺序或交易事务边界。
 
+### 用户策略与记录
+
+可选的 V1 日线策略放在人工盲测库旁的 `strategies/v1/`。目录含 `__init__.py`、`v1_daily_signals.py` 和 `v1_daily_strategy.py`，由 `__init__.py` 导出 `DailyBar` 和 `run_strategy`。点击「运行 V1」时后端读取并执行该目录的本地脚本，保存执行时的脚本校验值。策略目录归数据用户目录管理。
+
+策略记录保存在与人工盲测库同目录的独立 SQLite。后端只读提取配对样本，按批次事务写入策略校验值、原场次标识、逐局成交、统计及复盘所用日线。已有记录可独立查看或删除。普通人工训练继续从人工库计算随机选局覆盖。
+
 ## 数据保存位置
 
 源码版的全新默认行情库是项目下的 `data/market/market.duckdb`。如有旧版数据，应用可继续登记原库。CSV 目录设置和个人记录写入数据根目录。其优先顺序是 `STARSEEKER_MARKET_DATA_ROOT`、已存在的 `E:\StarSeeker Quant Data`、系统用户数据目录。库列表默认保存在 `%LOCALAPPDATA%\StarSeeker Quant\data\market\libraries.json`，显式设置数据根后随该目录保存。两类默认缓存位于项目的 `.cache/market/` 和 `.cache/detail/`，绘图等界面状态由浏览器保存。源码启动器的日志位于 `%LOCALAPPDATA%\StarSeeker Quant\logs\`。
+
+自定义选股条件、用户策略、自选及训练记录存放在数据根下的 `user/`。界面偏好和绘图保存在浏览器用户配置中。Git 和公开发行包只收录公共源码、文档、测试及公共示例。公开示例使用独立的样例文件。
 
 便携版以下路径均相对于 `StarSeeker Quant.exe` 所在目录。
 
 | 路径 | 内容 |
 | --- | --- |
 | `data/market/` | 行情库列表 `libraries.json`、CSV 目录设置 `import-settings.json`、默认路径下的行情库与 `demo/` 下的示例工作库。 |
-| `data/user/` | 自选、个股复盘及匿名盲测的 SQLite 文件。训练笔记随盲测记录保存。 |
+| `data/user/` | 自定义选股条件、用户策略、自选、策略记录、个股复盘及匿名盲测。训练笔记随盲测记录保存。 |
 | `cache/market/`、`cache/detail/` | 行情列表快照和个股详情缓存。 |
 | `profile/` | 界面设置、绘图和桌面浏览器状态。 |
 | `logs/`、`run/`、`temp/` | 日志、后台服务的运行信息和临时文件。 |

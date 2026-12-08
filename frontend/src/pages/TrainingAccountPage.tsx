@@ -5,6 +5,10 @@ import { formatChange, formatNumber } from "../app/marketFormat";
 import { deleteBlindReplaySession, ReplayRequestError, type BlindReplayPeriod, type ReplayPeriod } from "../app/replayApi";
 import { formatReplayTimestamp } from "../app/replayTime";
 import {
+  createStrategyReplayBatch, deleteStrategyReplayBatch, fetchStrategyReplayAccount, fetchStrategyReplayAccountSessions,
+  fetchStrategyReplayBatches, fetchStrategyReplayStrategies, runStrategyReplayV1, type StrategyReplayBatch,
+} from "../app/strategyReplayApi";
+import {
   fetchTrainingAccount,
   fetchTrainingAccountSessions,
   type TrainingAccount,
@@ -21,10 +25,12 @@ import "../styles/training-account.css";
 
 type Props = {
   active: boolean;
-  onOpenReplay: (sessionId: string, note?: TrainingNote) => void;
+  onOpenReplay: (sessionId: string, note?: TrainingNote, source?: "strategy") => void;
   onStartReplay: (trigger: HTMLButtonElement) => void;
 };
 type DeleteReplayRequest = (session: TrainingAccountSession, trigger: HTMLButtonElement) => void;
+type BatchDialog = { kind: "create" } | { kind: "delete"; batch: StrategyReplayBatch };
+type V1Availability = "checking" | "available" | "missing" | "error";
 
 const tabs = [
   { value: "overview", label: "训练总览" },
@@ -83,6 +89,11 @@ function changeClass(value: number | null) {
 
 function percent(value: number | null) {
   return value === null ? "—" : `${formatNumber(value)}%`;
+}
+
+function requestErrorMessage(caught: unknown, fallback: string) {
+  return caught instanceof Error && !(caught instanceof TypeError || caught instanceof SyntaxError)
+    ? caught.message || fallback : fallback;
 }
 
 function SessionIdentity({ session }: { session: TrainingAccountSession }) {
@@ -207,12 +218,13 @@ function SessionTable({ sessions, holding, onOpenReplay, onDeleteReplay }: {
   );
 }
 
-function OverviewSessionList({ sessions, holding, active, scrollRoot, onOpenReplay }: {
+function OverviewSessionList({ sessions, holding, active, scrollRoot, onOpenReplay, batchId }: {
   sessions: TrainingAccountSession[];
   holding?: HoldingGroup;
   active: boolean;
   scrollRoot: RefObject<HTMLElement | null>;
   onOpenReplay: Props["onOpenReplay"];
+  batchId: string;
 }) {
   // 列表按筛选项与场次版本挂载，按同一份有序标识分批请求。
   const [sessionIds] = useState(() => sessions.map(({ id }) => id));
@@ -227,7 +239,9 @@ function OverviewSessionList({ sessions, holding, active, scrollRoot, onOpenRepl
     const controller = new AbortController();
     const { signal } = controller;
     const batch = sessionIds.slice(page.offset, requestedEnd);
-    void fetchTrainingAccountSessions(batch, signal).then(({ sessions: rows }) => {
+    const request = batchId ? fetchStrategyReplayAccountSessions(batchId, batch, signal)
+      : fetchTrainingAccountSessions(batch, signal);
+    void request.then(({ sessions: rows }) => {
       if (!signal.aborted) {
         setPage((current) => ({ offset: requestedEnd, rows: [...current.rows, ...rows] }));
       }
@@ -235,7 +249,7 @@ function OverviewSessionList({ sessions, holding, active, scrollRoot, onOpenRepl
       if (!signal.aborted) setError(reason instanceof Error ? reason.message : "读取已结束场次失败");
     });
     return () => controller.abort();
-  }, [active, loading, page.offset, requestedEnd, sessionIds]);
+  }, [active, batchId, loading, page.offset, requestedEnd, sessionIds]);
 
   useEffect(() => {
     const root = scrollRoot.current;
@@ -271,7 +285,7 @@ function OverviewSessionList({ sessions, holding, active, scrollRoot, onOpenRepl
   );
 }
 
-function Overview({ sessions, period, sample, active, scrollRoot, onSelectSample, onOpenReplay }: {
+function Overview({ sessions, period, sample, active, scrollRoot, onSelectSample, onOpenReplay, batchId }: {
   sessions: TrainingAccountSession[];
   period: BlindReplayPeriod | "all";
   sample: Sample;
@@ -279,14 +293,16 @@ function Overview({ sessions, period, sample, active, scrollRoot, onSelectSample
   scrollRoot: RefObject<HTMLElement | null>;
   onSelectSample: (sample: Sample) => void;
   onOpenReplay: Props["onOpenReplay"];
+  batchId: string;
 }) {
   const { ended, returns, sessionOutcomes, roundOutcomes, sessionsByReturn, benchmark, payoffRatios } = summarizeTrainingOverview(sessions);
   const activeSession = sessions.find((session) => session.status === "active");
   if (ended.length === 0) {
     return (
       <div className="training-account-message">
-        <strong>当前周期暂无已结束的盲测</strong>
-        <p>完成或提前结束一局后，可在这里查看收益、回撤和持有期对比。</p>
+        <strong>{batchId ? "当前周期暂无策略场次" : "当前周期暂无已结束的盲测"}</strong>
+        {batchId ? <p>可切换训练周期查看本记录的其他场次。</p>
+          : <p>完成或提前结束一局后，可在这里查看收益、回撤和持有期对比。</p>}
         {activeSession && <button type="button" onClick={() => onOpenReplay(activeSession.id)}>继续盲测</button>}
       </div>
     );
@@ -362,8 +378,9 @@ function Overview({ sessions, period, sample, active, scrollRoot, onSelectSample
           {sample !== "all" && <button type="button" onClick={() => onSelectSample("all")}>查看全部</button>}
         </div>
         {selectedSessions.length > 0
-          ? <OverviewSessionList key={JSON.stringify([period, sample, selectedSessions.map(({ id, revision }) => [id, revision])])}
-            sessions={selectedSessions} holding={holdingSelection?.value} active={active} scrollRoot={scrollRoot} onOpenReplay={onOpenReplay} />
+          ? <OverviewSessionList key={JSON.stringify([batchId, period, sample, selectedSessions.map(({ id, revision }) => [id, revision])])}
+            sessions={selectedSessions} holding={holdingSelection?.value} active={active} scrollRoot={scrollRoot}
+            onOpenReplay={onOpenReplay} batchId={batchId} />
           : <p className="training-account-inline-empty">当前分组暂无样本。</p>}
       </section>
     </>
@@ -375,7 +392,7 @@ function History({ sessions, filters, onFilter, onOpenReplay, onDeleteReplay }: 
   filters: HistoryFilters;
   onFilter: (filters: HistoryFilters) => void;
   onOpenReplay: Props["onOpenReplay"];
-  onDeleteReplay: DeleteReplayRequest;
+  onDeleteReplay?: DeleteReplayRequest;
 }) {
   const query = filters.query.trim().toLowerCase();
   const invalidRange = Boolean(filters.from && filters.through && filters.from > filters.through);
@@ -514,6 +531,62 @@ function DeleteTrainingSessionDialog({ session, onClose, onDeleted }: {
   );
 }
 
+function StrategyBatchDialog({ dialog, pending, error, onClose, onSubmit }: {
+  dialog: BatchDialog;
+  pending: boolean;
+  error: string;
+  onClose: () => void;
+  onSubmit: (name: string) => void;
+}) {
+  const [name, setName] = useState("");
+  const deleting = dialog.kind === "delete";
+  return (
+    <ReplayDialog title={deleting ? "删除策略记录" : "新建记录"} className="training-session-delete"
+      onClose={onClose} closeDisabled={pending}>
+      <form className="training-batch-form" onSubmit={(event) => {
+        event.preventDefault();
+        if (deleting || name.trim()) onSubmit(name.trim());
+      }}>
+        {dialog.kind === "delete"
+          ? <p>将删除「{dialog.batch.name}」及其中的 {formatNumber(dialog.batch.session_count, 0)} 局策略场次。删除后无法恢复。</p>
+          : <label className="training-batch-name">
+            记录名称
+            <input value={name} onChange={(event) => setName(event.target.value)}
+              required maxLength={60} autoFocus disabled={pending} />
+          </label>}
+        {error && <p className="replay-error" role="alert">{error}</p>}
+        <div className="replay-actions">
+          <button type="button" disabled={pending} onClick={onClose}>取消</button>
+          <button type="submit" className={deleting ? "training-session-delete-confirm" : undefined}
+            disabled={pending || (!deleting && !name.trim())}>
+            {deleting ? (pending ? "正在删除…" : "确认删除") : (pending ? "正在创建…" : "创建记录")}
+          </button>
+        </div>
+      </form>
+    </ReplayDialog>
+  );
+}
+
+function StrategyBatchTotals({ sessions }: { sessions: TrainingAccountSession[] }) {
+  const settled = sessions.filter((session) => session.status !== "active" && session.trained_days > 0 && session.pnl !== null);
+  if (settled.length === 0) return null;
+  const pnl = settled.reduce((total, session) => total + Math.round((session.pnl ?? 0) * 100), 0) / 100;
+  const capital = settled.reduce((total, session) => total + session.initial_cash, 0);
+  const rate = capital > 0 ? pnl / capital * 100 : null;
+  return (
+    <dl className="training-account-metrics training-batch-totals" aria-label="整批策略收益">
+      <div>
+        <dt>整批净盈亏</dt>
+        <dd className={changeClass(pnl)}>{formatChange(pnl, " 元")}</dd>
+      </div>
+      <div>
+        <dt title="整批净盈亏除以各局初始资金之和">整批收益率</dt>
+        <dd className={changeClass(rate)}>{formatChange(rate, "%")}</dd>
+      </div>
+    </dl>
+  );
+}
+
 export default function TrainingAccountPage({ active, onOpenReplay, onStartReplay }: Props) {
   const id = useId();
   const [tab, setTab] = useState<Tab>("overview");
@@ -521,50 +594,102 @@ export default function TrainingAccountPage({ active, onOpenReplay, onStartRepla
   const [chartPeriod, setChartPeriod] = useState<ReplayPeriod | "all">("all");
   const [sample, setSample] = useState<Sample>("all");
   const [filters, setFilters] = useState(emptyHistoryFilters);
-  const [loadedAccount, setLoadedAccount] = useState<{ data: TrainingAccount; includeTrends: boolean } | null>(null);
-  const [failure, setFailure] = useState<{ message: string; includeTrends: boolean } | null>(null);
+  const [loadedAccount, setLoadedAccount] = useState<{ data: TrainingAccount; includeTrends: boolean; batchId: string } | null>(null);
+  const [failure, setFailure] = useState<{ message: string; includeTrends: boolean; batchId: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [deleteTarget, setDeleteTarget] = useState<TrainingAccountSession | null>(null);
   const [deleteNotice, setDeleteNotice] = useState("");
+  const [batchId, setBatchId] = useState("");
+  const [batches, setBatches] = useState<StrategyReplayBatch[] | null>(null);
+  const [batchListError, setBatchListError] = useState("");
+  const [batchListAttempt, setBatchListAttempt] = useState(0);
+  const [batchDialog, setBatchDialog] = useState<BatchDialog | null>(null);
+  const [batchPending, setBatchPending] = useState(false);
+  const [batchError, setBatchError] = useState("");
+  const [batchNotice, setBatchNotice] = useState("");
+  const [v1Availability, setV1Availability] = useState<V1Availability>("checking");
+  const [v1CheckAttempt, setV1CheckAttempt] = useState(0);
   const accountRequest = useRef<AbortController | null>(null);
+  const batchListRequest = useRef<AbortController | null>(null);
   const scrollRoot = useRef<HTMLElement>(null);
   const lastScrollTop = useRef(0);
   const deleteTrigger = useRef<HTMLButtonElement | null>(null);
   const historyTab = useRef<HTMLButtonElement | null>(null);
+  const batchSelect = useRef<HTMLSelectElement>(null);
+  const restoreBatchFocus = useRef(false);
   const includeTrends = tab === "history";
-  const account = loadedAccount?.data;
-  const error = failure?.includeTrends === includeTrends ? failure.message : null;
+  const currentBatch = batches?.find(({ id }) => id === batchId);
+  const batchSessionCount = currentBatch?.session_count;
+  const emptyBatch = batchSessionCount === 0;
+  const deleteBatchHint = `${id}-delete-batch-hint`;
+  const account = loadedAccount?.batchId === batchId ? loadedAccount.data : null;
+  const error = failure?.batchId === batchId && failure.includeTrends === includeTrends ? failure.message : null;
 
   useLayoutEffect(() => {
     if (active && scrollRoot.current) scrollRoot.current.scrollTop = lastScrollTop.current;
   }, [active]);
 
   useEffect(() => {
+    if (!active || batchPending) return;
+    const controller = new AbortController();
+    batchListRequest.current = controller;
+    void fetchStrategyReplayBatches(controller.signal).then(({ batches: entries }) => {
+      if (controller.signal.aborted) return;
+      setBatches(entries);
+      setBatchId((selected) => entries.some(({ id }) => id === selected) ? selected : "");
+      setBatchListError("");
+    }).catch((caught: unknown) => {
+      if (!controller.signal.aborted) setBatchListError(requestErrorMessage(caught, "读取策略记录失败，请重试。"));
+    });
+    return () => {
+      controller.abort();
+      if (batchListRequest.current === controller) batchListRequest.current = null;
+    };
+  }, [active, batchListAttempt, batchPending]);
+
+  useEffect(() => {
+    if (!active || !emptyBatch) return;
+    const controller = new AbortController();
+    void fetchStrategyReplayStrategies(controller.signal).then(({ v1_available }) => {
+      if (!controller.signal.aborted) setV1Availability(v1_available ? "available" : "missing");
+    }).catch(() => {
+      if (!controller.signal.aborted) setV1Availability("error");
+    });
+    return () => controller.abort();
+  }, [active, batchId, emptyBatch, v1CheckAttempt]);
+
+  useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
     accountRequest.current = controller;
-    void fetchTrainingAccount(controller.signal, includeTrends).then((result) => {
+    const request = batchId ? fetchStrategyReplayAccount(batchId, controller.signal, includeTrends)
+      : fetchTrainingAccount(controller.signal, includeTrends);
+    void request.then((result) => {
       if (controller.signal.aborted) return;
-      setLoadedAccount({ data: result, includeTrends });
+      setLoadedAccount({ data: result, includeTrends, batchId });
       setFailure(null);
     }).catch((caught: unknown) => {
       if (controller.signal.aborted) return;
-      const fallback = "读取训练账户失败，请重试。";
-      setFailure({ includeTrends, message: caught instanceof Error && !(caught instanceof TypeError || caught instanceof SyntaxError)
-        ? caught.message || fallback : fallback });
+      setFailure({ includeTrends, batchId, message: requestErrorMessage(caught, "读取训练账户失败，请重试。") });
     });
     return () => {
       controller.abort();
       if (accountRequest.current === controller) accountRequest.current = null;
     };
-  }, [active, attempt, includeTrends]);
+  }, [active, attempt, batchId, batchSessionCount, includeTrends]);
 
   useEffect(() => {
-    if (deleteTarget || !deleteTrigger.current) return;
+    if (!active || deleteTarget || !deleteTrigger.current) return;
     const target = deleteTrigger.current.isConnected ? deleteTrigger.current : historyTab.current;
     target?.focus({ preventScroll: true });
     deleteTrigger.current = null;
-  }, [deleteTarget]);
+  }, [active, deleteTarget]);
+
+  useEffect(() => {
+    if (!active || batchDialog || batchPending || !restoreBatchFocus.current) return;
+    batchSelect.current?.focus({ preventScroll: true });
+    restoreBatchFocus.current = false;
+  }, [active, batchDialog, batchPending]);
 
   const openDeleteDialog: DeleteReplayRequest = (session, trigger) => {
     deleteTrigger.current = trigger;
@@ -589,6 +714,75 @@ export default function TrainingAccountPage({ active, onOpenReplay, onStartRepla
   const scrollToTop = () => {
     lastScrollTop.current = 0;
     if (scrollRoot.current) scrollRoot.current.scrollTop = 0;
+  };
+
+  const selectBatch = (next: string) => {
+    accountRequest.current?.abort();
+    setBatchId(next);
+    setBatchError("");
+    setBatchNotice("");
+    setDeleteNotice("");
+    setV1Availability("checking");
+    setPeriod("all");
+    setChartPeriod("all");
+    setSample("all");
+    setFilters(emptyHistoryFilters);
+    scrollToTop();
+  };
+
+  const closeBatchDialog = () => {
+    setBatchDialog(null);
+    setBatchError("");
+  };
+
+  const submitBatch = async (name: string) => {
+    if (!batchDialog || batchPending) return;
+    batchListRequest.current?.abort();
+    setBatchPending(true);
+    setBatchError("");
+    try {
+      if (batchDialog.kind === "create") {
+        const created = await createStrategyReplayBatch(name);
+        setBatches((current) => [created, ...(current ?? [])]);
+        selectBatch(created.id);
+        setTab("overview");
+        setBatchNotice(`已创建「${created.name}」。`);
+      } else {
+        const { batch } = batchDialog;
+        await deleteStrategyReplayBatch(batch.id);
+        setBatches((current) => current?.filter(({ id }) => id !== batch.id) ?? []);
+        selectBatch("");
+        setBatchNotice(`已删除「${batch.name}」。`);
+      }
+      restoreBatchFocus.current = true;
+      closeBatchDialog();
+    } catch (caught: unknown) {
+      setBatchError(requestErrorMessage(caught, "操作失败，请重试。"));
+    } finally {
+      setBatchPending(false);
+    }
+  };
+
+  const runBatch = async () => {
+    if (!currentBatch || !emptyBatch || v1Availability !== "available" || batchPending) return;
+    batchListRequest.current?.abort();
+    setBatchPending(true);
+    setBatchError("");
+    setBatchNotice("");
+    try {
+      const finished = await runStrategyReplayV1(currentBatch.id);
+      setBatches((current) => current?.map((batch) => batch.id === finished.id ? finished : batch) ?? []);
+      setBatchNotice(`V1 已完成，共 ${formatNumber(finished.session_count, 0)} 局。`);
+    } catch (caught: unknown) {
+      setBatchError(requestErrorMessage(caught, "运行 V1 失败，请重试。"));
+    } finally {
+      setBatchPending(false);
+    }
+  };
+
+  const openReplay: Props["onOpenReplay"] = (sessionId, note) => {
+    if (batchId) onOpenReplay(sessionId, note, "strategy");
+    else onOpenReplay(sessionId, note);
   };
 
   const selectTab = (next: Tab) => {
@@ -619,6 +813,50 @@ export default function TrainingAccountPage({ active, onOpenReplay, onStartRepla
     <section className="training-account" ref={scrollRoot} hidden={!active} aria-label="盲测"
       onScroll={(event) => { if (active) lastScrollTop.current = event.currentTarget.scrollTop; }}>
       <div className="training-account-content">
+        <div className="training-batch-toolbar" role="group" aria-label="盲测记录">
+          <label className="training-account-period training-batch-select">
+            记录
+            <select ref={batchSelect} value={batchId} disabled={batchPending} onChange={(event) => selectBatch(event.target.value)}>
+              <option value="">人工盲测</option>
+              {batches?.map((batch) => <option value={batch.id} key={batch.id}>{batch.name}</option>)}
+            </select>
+          </label>
+          <button className="training-account-delete training-batch-delete" type="button" aria-haspopup="dialog"
+            disabled={!currentBatch || batchPending} aria-describedby={batchId ? undefined : deleteBatchHint}
+            onClick={() => {
+              if (!currentBatch) return;
+              setBatchError("");
+              setBatchDialog({ kind: "delete", batch: currentBatch });
+            }}>删除策略记录</button>
+          <button type="button" aria-haspopup="dialog" disabled={!batches || batchPending} onClick={() => {
+            setBatchError("");
+            setBatchDialog({ kind: "create" });
+          }}>新建记录</button>
+          {!batchId && <span className="training-account-secondary" id={deleteBatchHint}>选择策略记录后可删除。</span>}
+          {emptyBatch && <>
+            <button className="training-account-primary" type="button"
+              disabled={batchPending || v1Availability !== "available"}
+              onClick={() => void runBatch()}>{batchPending && !batchDialog ? "正在运行 V1…" : "运行 V1"}</button>
+            {v1Availability === "checking" && <span className="training-account-secondary" role="status">正在检查 V1 脚本…</span>}
+            {(v1Availability === "missing" || v1Availability === "error") && <>
+              <span className="training-account-secondary" role="status">{v1Availability === "missing"
+                ? "用户策略目录中缺少 V1 脚本。" : "无法检查 V1 脚本。"}</span>
+              <button type="button" onClick={() => {
+                setV1Availability("checking");
+                setV1CheckAttempt((current) => current + 1);
+              }}>重新检查</button>
+            </>}
+          </>}
+          {batchNotice && <span className="training-account-secondary" role="status">{batchNotice}</span>}
+          {batchError && !batchDialog && <span className="training-batch-error" role="alert">{batchError}</span>}
+          {batchListError && <span className="training-batch-error" role="alert">{batchListError}</span>}
+          {!batchDialog && (batchError || batchListError) && (
+            <button type="button" disabled={batchPending} onClick={() => {
+              setBatchListError("");
+              setBatchListAttempt((current) => current + 1);
+            }}>重读记录</button>
+          )}
+        </div>
         <div className="training-account-toolbar">
           <div className="training-account-tabs" role="tablist" aria-label="盲测统计视图" onKeyDown={changeTabByKey}>
             {tabs.map((item) => (
@@ -631,7 +869,7 @@ export default function TrainingAccountPage({ active, onOpenReplay, onStartRepla
             ))}
           </div>
           <div className="training-account-toolbar-actions">
-            {deleteNotice && <span className="training-account-secondary" role="status">{deleteNotice}</span>}
+            {!batchId && deleteNotice && <span className="training-account-secondary" role="status">{deleteNotice}</span>}
             <label className="training-account-period">
               训练周期
               <select value={period} onChange={(event) => {
@@ -642,8 +880,8 @@ export default function TrainingAccountPage({ active, onOpenReplay, onStartRepla
                 {Object.entries(trainingPeriods).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
               </select>
             </label>
-            <button className="training-account-primary" type="button" aria-haspopup="dialog"
-              onClick={(event) => onStartReplay(event.currentTarget)}>开始盲测</button>
+            {!batchId && <button className="training-account-primary" type="button" aria-haspopup="dialog"
+              onClick={(event) => onStartReplay(event.currentTarget)}>开始盲测</button>}
           </div>
         </div>
         {tabs.map((item) => (
@@ -656,22 +894,31 @@ export default function TrainingAccountPage({ active, onOpenReplay, onStartRepla
                 <button type="button" onClick={() => { setFailure(null); setAttempt((current) => current + 1); }}>重试</button>
               </div>
             ) : !account ? <p className="training-account-message" role="status">正在读取训练账户…</p>
-              : tab === "overview" ? <Overview sessions={sessions} period={period} sample={sample} active={active} scrollRoot={scrollRoot}
-                onSelectSample={(next) => { scrollToTop(); setSample(next); }} onOpenReplay={onOpenReplay} />
+              : batchId && account.sessions.length === 0 ? <div className="training-account-message">
+                <strong>这份记录暂无策略场次</strong>
+                {v1Availability === "available" && <p>运行 V1 后，可在这里查看策略收益和逐局复盘。</p>}
+              </div>
+                : tab === "overview" ? <>
+                  {batchId && <StrategyBatchTotals sessions={account.sessions} />}
+                  <Overview sessions={sessions} period={period} sample={sample} active={active} scrollRoot={scrollRoot}
+                    onSelectSample={(next) => { scrollToTop(); setSample(next); }} onOpenReplay={openReplay} batchId={batchId} />
+                </>
                 : tab === "history" ? <>
                     {!loadedAccount?.includeTrends && <p className="training-account-inline-empty" role="status">正在读取场次走势…</p>}
                     <History sessions={sessions} filters={filters} onFilter={setFilters}
-                      onOpenReplay={onOpenReplay} onDeleteReplay={openDeleteDialog} />
+                      onOpenReplay={openReplay} onDeleteReplay={batchId ? undefined : openDeleteDialog} />
                   </>
                   : <Notes notes={notes} sessions={sessionsById} chartPeriod={chartPeriod}
-                    onChangePeriod={setChartPeriod} onOpenReplay={onOpenReplay} />)}
+                    onChangePeriod={setChartPeriod} onOpenReplay={openReplay} />)}
           </div>
         ))}
       </div>
-      {deleteTarget && <DeleteTrainingSessionDialog session={deleteTarget} onClose={(refresh) => {
+      {active && deleteTarget && <DeleteTrainingSessionDialog session={deleteTarget} onClose={(refresh) => {
         setDeleteTarget(null);
         if (refresh) setAttempt((current) => current + 1);
       }} onDeleted={(drawingsFailed) => applyDeletion(deleteTarget.id, drawingsFailed)} />}
+      {active && batchDialog && <StrategyBatchDialog dialog={batchDialog} pending={batchPending}
+        error={batchError} onClose={closeBatchDialog} onSubmit={(name) => void submitBatch(name)} />}
     </section>
   );
 }

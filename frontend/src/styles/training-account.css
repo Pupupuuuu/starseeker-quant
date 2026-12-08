@@ -39,6 +39,13 @@
 
 .training-account .training-account-primary { padding-inline: 14px; font-weight: 600; }
 .training-account .training-account-primary:hover { border-color: var(--color-accent); }
+.training-batch-toolbar button:disabled { opacity: .55; cursor: default; }
+.training-account .training-batch-toolbar .training-batch-delete:disabled {
+  border-color: var(--color-border);
+  color: var(--color-text-muted);
+  background: var(--color-page);
+  opacity: 1;
+}
 
 .training-account :is(input, select, [role="tabpanel"]):focus-visible {
   outline: 2px solid var(--color-accent);
@@ -78,6 +85,30 @@
 .training-session-delete-summary {
   display: grid;
   gap: 4px;
+}
+
+.training-batch-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding-block: 7px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.training-batch-select select { max-width: min(40vw, 240px); }
+.training-batch-error { color: var(--color-error); }
+.training-batch-form { display: grid; gap: 12px; }
+.training-batch-form p { margin: 0; overflow-wrap: anywhere; }
+.training-batch-name { display: grid; gap: 5px; color: var(--color-text-muted); }
+.training-batch-name input {
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--control-radius);
+  color: var(--color-text-primary);
+  background: var(--color-page);
+  font: inherit;
 }
 
 .training-account-toolbar {
@@ -133,6 +164,8 @@
   border-radius: var(--panel-radius);
   background: var(--color-panel);
 }
+
+.training-account .training-batch-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
 .training-account-message {
   display: grid;

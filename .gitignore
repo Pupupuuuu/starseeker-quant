@@ -8,6 +8,22 @@ __pycache__/
 node_modules/
 /frontend/dist/
 
+# 用户自定义数据和记录
+/user/
+selection-conditions.json
+import-settings.json
+selection.sqlite3
+watchlist.sqlite3
+replay.sqlite3
+blind-replay.sqlite3
+strategy-replay.sqlite3
+*.sqlite3-journal
+*.sqlite3-shm
+*.sqlite3-wal
+**/strategies/v1/
+v1_daily_signals.py
+v1_daily_strategy.py
+
 # 临时需求、记录、截图及实验文件放到 .local/
 /AGENTS.md
 /.local/

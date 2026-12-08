@@ -6,6 +6,8 @@ export type ReplayPeriod = "daily" | "weekly" | "monthly" | IntradayInterval;
 
 export type BlindReplayPeriod = "month" | "half_year" | "year" | "two_years" | "unlimited";
 export const BLIND_REPLAY_SOURCE = "blind";
+export const STRATEGY_REPLAY_SOURCE = "strategy";
+type ReplaySessionSource = typeof BLIND_REPLAY_SOURCE | typeof STRATEGY_REPLAY_SOURCE;
 
 export type ReplayOrder = {
   id?: string;
@@ -213,7 +215,8 @@ async function requestReplay<T>(path: string, fallback: string, init: RequestIni
 }
 
 function replayPath(symbol: string, id?: string) {
-  const base = symbol === BLIND_REPLAY_SOURCE ? "/api/blind-replay" : `/api/replay/${encodeURIComponent(symbol)}`;
+  const base = symbol === STRATEGY_REPLAY_SOURCE ? "/api/strategy-replay/sessions"
+    : symbol === BLIND_REPLAY_SOURCE ? "/api/blind-replay" : `/api/replay/${encodeURIComponent(symbol)}`;
   return id ? `${base}/${encodeURIComponent(id)}` : base;
 }
 
@@ -223,7 +226,7 @@ function jsonPost(input: object, signal?: AbortSignal): RequestInit {
 
 async function requestSession(symbol: string, path: string, fallback: string, init: RequestInit) {
   const session = await requestReplay<ReplaySession>(path, fallback, init);
-  return symbol === BLIND_REPLAY_SOURCE ? { ...session, symbol } : session;
+  return symbol === BLIND_REPLAY_SOURCE || symbol === STRATEGY_REPLAY_SOURCE ? { ...session, symbol } : session;
 }
 
 export async function fetchReplayState(symbol: string, signal?: AbortSignal) {
@@ -237,7 +240,12 @@ export async function fetchReplayState(symbol: string, signal?: AbortSignal) {
 }
 
 export function fetchBlindReplaySession(id: string, signal?: AbortSignal) {
-  return requestSession(BLIND_REPLAY_SOURCE, replayPath(BLIND_REPLAY_SOURCE, id), "该盲测场次已无法打开。", { signal });
+  return fetchReplaySession(BLIND_REPLAY_SOURCE, id, signal);
+}
+
+export function fetchReplaySession(source: ReplaySessionSource, id: string, signal?: AbortSignal) {
+  const fallback = source === STRATEGY_REPLAY_SOURCE ? "该策略场次已无法打开。" : "该盲测场次已无法打开。";
+  return requestSession(source, replayPath(source, id), fallback, { signal });
 }
 
 export function fetchReplayReport(symbol: string, id: string, revision: number, signal: AbortSignal) {

@@ -1,8 +1,9 @@
 import type { DetailContext } from "./detailNavigation";
+import type { STRATEGY_REPLAY_SOURCE } from "./replayApi";
 import type { SectionId } from "./sections";
 import type { TrainingNote } from "./trainingAccountApi";
 
-export type TrainingReplayTarget = { sessionId: string; note?: TrainingNote };
+export type TrainingReplayTarget = { sessionId: string; note?: TrainingNote; source?: typeof STRATEGY_REPLAY_SOURCE };
 type SectionEntry = { id: number; sectionId: SectionId; detail: null; replayTarget?: TrainingReplayTarget };
 type DetailEntry = {
   id: number;

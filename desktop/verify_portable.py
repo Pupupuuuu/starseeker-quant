@@ -28,9 +28,14 @@ DEMO_SYMBOLS = {f"{code}.SH" for code in range(609991, 609996)}
 CONDITIONS = "/api/selection/conditions"
 BLIND_REPLAY = "/api/blind-replay"
 RUNTIME_DIRS = {"cache", "data", "logs", "profile", "run", "temp"}
+PRIVATE_DATABASES = {
+    "selection.sqlite3", "watchlist.sqlite3", "replay.sqlite3", "blind-replay.sqlite3", "strategy-replay.sqlite3",
+}
 PRIVATE_NAMES = {
     ".env", ".git", ".local", "server.token", "server.port",
-    "selection-conditions.json", "watchlist.sqlite3", "replay.sqlite3", "blind-replay.sqlite3",
+    "selection-conditions.json", "import-settings.json", "v1_daily_signals.py", "v1_daily_strategy.py",
+    *PRIVATE_DATABASES,
+    *(f"{database}{suffix}" for database in PRIVATE_DATABASES for suffix in ("-journal", "-shm", "-wal")),
 }
 
 

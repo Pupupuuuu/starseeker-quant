@@ -17,6 +17,7 @@ from app.api.detail import router as detail_router
 from app.api.blind_replay import router as blind_replay_router, service as blind_replay_service
 from app.api.replay import router as replay_router, service as replay_service
 from app.api.selection import router as selection_router
+from app.api.strategy_replay import router as strategy_replay_router
 from app.api.training_account import router as training_account_router
 from app.api.watchlist import router as watchlist_router
 from app.core.config import load_market_libraries, market_data_path, use_market_libraries
@@ -130,6 +131,7 @@ app.include_router(watchlist_router)
 app.include_router(blind_replay_router)
 app.include_router(replay_router)
 app.include_router(selection_router)
+app.include_router(strategy_replay_router)
 app.include_router(training_account_router)
 
 

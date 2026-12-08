@@ -27,6 +27,7 @@ type ReplayChartProps = {
   period: ReplayPeriod;
   dataRevision: number;
   chartCache: ReplayResponseCache;
+  readOnly?: boolean;
   availablePeriods: readonly ReplayPeriod[];
   focused: boolean;
   periodControls: ReactNode;
@@ -43,15 +44,15 @@ type ReplayChartProps = {
 };
 
 export default function ReplayChart({
-  session, period, dataRevision, chartCache, availablePeriods, focused, periodControls, layoutControls, statisticsControl,
+  session, period, dataRevision, chartCache, readOnly = false, availablePeriods, focused, periodControls, layoutControls, statisticsControl,
   drawingDateMapping, drawingCalendarError, onRetryDrawingCalendar,
   onNoteBar, note, noteDate, onClearNote, onSettled,
 }: ReplayChartProps) {
   const { symbol, id } = session;
   const independent = Boolean(session.test_period);
   const numberedDays = independent && !session.identity && !session.show_real_dates;
-  const drawingsReady = session.show_real_dates || !session.identity || Boolean(drawingDateMapping);
-  const showMinuteStatus = focused && period === "daily"
+  const drawingsReady = !readOnly && (session.show_real_dates || !session.identity || Boolean(drawingDateMapping));
+  const showMinuteStatus = !readOnly && focused && period === "daily"
     && !availablePeriods.some((candidate) => !isCalendarBarPeriod(candidate));
   const label = periodLabel(period);
   const calendar = isCalendarBarPeriod(period);
@@ -169,7 +170,7 @@ export default function ReplayChart({
             <ChartViewTools locked={viewLocked} canLock={available && Boolean(rows.length || opening) && plotWidth > 0}
               canZoomIn={available && history.canZoomIn} canZoomOut={available && history.canZoomOut}
               onToggleLock={history.toggleViewLock} onZoom={toolbarZoom} />
-            <DrawingToolbar period={period} disabled={pickingNote || !available || !rows.length || !drawingsReady} {...drawing.toolbarProps} />
+            {!readOnly && <DrawingToolbar period={period} disabled={pickingNote || !available || !rows.length || !drawingsReady} {...drawing.toolbarProps} />}
             {onNoteBar && <button type="button" className="detail-tool-button" aria-pressed={pickingNote}
               disabled={!available || !rows.length} onClick={() => {
                 resetDrawings();
